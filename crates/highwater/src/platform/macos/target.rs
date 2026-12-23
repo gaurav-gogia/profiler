@@ -248,21 +248,23 @@ impl Target for MacTarget {
         let reaped_us = self.usage.user_us + self.usage.sys_us;
         // The two clocks differ slightly, so a small excess means nothing.
         let limit_us = reaped_us + reaped_us / 100 + 3_000;
-        // If a parent ignores SIGCHLD, the kernel adds its children to `ri_child_user_time` twice,
-        // but only once to what `wait4` returns.
+        // If a parent ignores SIGCHLD, the kernel leaves its children out of what `wait4` returns,
+        // but adds them to `ri_child_user_time` twice.
         let doubled = tree.root_us() > limit_us;
-        // Otherwise an excess belongs to children that were never reaped by their parent.
-        let unreaped = !doubled && tree.seen_us() > limit_us;
-        let partial = tree.orphans() > 0 || unreaped;
+        // Otherwise an excess belongs to orphans that exited before they were recognized.
+        let unrecognized = !doubled && tree.seen_us() > limit_us;
+        let partial = tree.orphans() > 0 || doubled || unrecognized;
+        let mut cpu_us = reaped_us + tree.orphan_us();
         if doubled {
+            cpu_us += (tree.root_us() - reaped_us) / 2;
             self.warnings.push(
                 "a process ignores SIGCHLD, and macOS then counts its children twice in the samples; \
-                 CPU peaks and percentiles may be too high, the CPU total is not affected"
+                 the CPU total is corrected for that, but CPU peaks and percentiles may be too high"
                     .into(),
             );
+        } else if unrecognized {
+            cpu_us = cpu_us.max(tree.seen_us());
         }
-        let known_us = reaped_us + tree.orphan_us();
-        let cpu_us = if unreaped { known_us.max(tree.seen_us()) } else { known_us };
         let user_us = (u128::from(cpu_us) * u128::from(self.usage.user_us) / u128::from(reaped_us.max(1))) as u64;
         let (read, written) = tree.storage();
         Ok(FinalCounters {

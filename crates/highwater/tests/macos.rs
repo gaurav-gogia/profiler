@@ -54,18 +54,20 @@ fn orphans_are_sampled_and_say_so() {
 }
 
 #[test]
-fn ignored_sigchld_does_not_count_children_twice() {
+fn ignored_sigchld_counts_children_once() {
+    // `wait4` leaves these children out, and the samples count them twice.
     let r = run(&[], &["sigign", "2"]);
     r.assert_near("cpu.total", 105.0 * MS, 30.0 * MS);
-    assert_eq!(r.quality("cpu.total"), "exact");
+    assert_eq!(r.quality("cpu.total"), "estimated");
     assert!(r.json["warnings"].to_string().contains("ignores SIGCHLD"), "{}", r.json["warnings"]);
 }
 
 #[test]
 fn children_that_are_never_reaped_still_count() {
+    // The kernel reaps them on behalf of the exiting parent, before it saves the usage of the parent.
     let r = run(&[], &["zombies", "2"]);
     r.assert_near("cpu.total", 105.0 * MS, 30.0 * MS);
-    assert_eq!(r.quality("cpu.total"), "estimated");
+    assert_eq!(r.quality("cpu.total"), "exact");
 }
 
 #[test]
@@ -97,8 +99,22 @@ fn a_process_that_ends_before_the_first_sample_still_gets_totals() {
     let r = run(&["--interval", "1s"], &["exit", "0"]);
     assert_eq!((r.code, r.quality("rss.tree_peak")), (0, "unavailable"));
     assert!(r.value("cpu.total") > 0.0 && r.value("time.wall") > 0.0);
-    let r = run(&["--interval", "2s"], &["sleep", "250"]);
-    r.assert_near("time.wall", 260.0 * MS, 40.0 * MS);
+}
+
+#[test]
+fn an_exit_is_noticed_at_once_whatever_the_interval() {
+    // macOS may delay the timers of low-priority programs by up to 100 ms to save power
+    // (`timer_call.c`), so the program measures how long it really slept.
+    // The best of several runs shows a delay of ours, but not one caused by other programs.
+    let extra = (0..5).map(|_| {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let r = run(&["--interval", "2s", "--stdout", file.path().to_str().unwrap()], &["nap", "250"]);
+        let slept: f64 = std::fs::read_to_string(file.path()).unwrap().trim().parse().unwrap();
+        r.value("time.wall") - slept
+    });
+    let extra: Vec<f64> = extra.collect();
+    let least = extra.iter().copied().fold(f64::INFINITY, f64::min);
+    assert!((0.0..40.0 * MS).contains(&least), "wall time beyond the sleep: {extra:?} ns");
 }
 
 #[test]

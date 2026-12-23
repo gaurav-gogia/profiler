@@ -17,6 +17,7 @@ usage: hw-workloads <workload>
   threads <n> <ms>            hold n extra threads for <ms>
   short-lived <n>             n children, one after the other, 100000 bytes written each
   sleep <ms>                  sleep
+  nap <ms>                    sleep, then print the ns it really took
   hang                        ignore SIGTERM and SIGINT and never exit
   exit <code>                 exit at once
   signal <n>                  die from signal n
@@ -111,6 +112,11 @@ pub fn main() {
         }
         ["short-lived", n] => (0..number(n)).for_each(|_| reap(fork(|| write_null(100_000)))),
         ["sleep", ms] => sleep(number(ms)),
+        ["nap", ms] => {
+            let start = std::time::Instant::now();
+            sleep(number(ms));
+            println!("{}", start.elapsed().as_nanos());
+        }
         ["hang"] => {
             // SAFETY: SIG_IGN is a valid disposition.
             unsafe {

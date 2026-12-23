@@ -231,7 +231,7 @@ impl Tree {
         children(LAUNCHD as i32, &mut list);
         list.sort_unstable();
         self.foreign.retain(|pid| list.binary_search(pid).is_ok());
-        // Includes zombies that their parent did not reap before it exited.
+        // Includes those that have exited since, until launchd reaps them.
         for p in self.processes.iter_mut().filter(|p| !p.orphan && list.binary_search(&p.pid).is_ok()) {
             p.orphan = true;
             self.orphans += 1;

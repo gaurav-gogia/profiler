@@ -56,10 +56,10 @@ A dash means `unavailable`.
 | Windows: a process cannot be opened | CPU time falls back to job accounting, in steps of 15.6 ms, and a warning says so |
 | Windows: a program starts a process outside its job | The attempt fails unless the program handles it, because the job does not allow it |
 | Windows: `--timeout` | Kills at once. There is no way to ask a console program to exit without also asking others on the same console |
-| macOS: a process outlives its parent, or its parent never reaps it | macOS gives its usage to no one, so its CPU time comes from the last sample. CPU time, page faults and context switches are then `estimated`, with a warning |
+| macOS: a process outlives its parent | macOS gives its usage to no one, so its CPU time comes from the last sample. CPU time, page faults and context switches are then `estimated`, with a warning |
 | macOS: a process loses its parent within about a millisecond, as daemons do | It is usually recognized by the id of its original parent. If that parent was gone too fast, the process is neither measured nor stopped, and a warning names its pid |
 | macOS: a process outlives its parent and ends between two samples | It can be missed without a warning |
-| macOS: a process ignores `SIGCHLD` | macOS counts its children twice in the samples, so CPU peaks and percentiles may be too high. A warning says so. `cpu.total` is not affected |
+| macOS: a process ignores `SIGCHLD` | `wait4` leaves its children out, and the samples count them twice. `highwater` corrects `cpu.total` for that and labels it `estimated`. CPU peaks and percentiles may be too high, page faults and context switches are lower bounds. A warning says so |
 | macOS: a process belongs to another user, for example through `sudo` | It cannot be sampled, and a warning says so |
 | macOS: storage IO of child processes | IO after the last sample of a child is lost, so the totals are always `estimated` |
 | Work done by services on behalf of the program | Not measured on any system, for example a database server or Docker |
