@@ -1,4 +1,5 @@
 //! The processes of a run, followed from parent to child with libproc.
+use super::kqueue::{Kqueue, event};
 use super::monotonic_ns;
 use crate::platform::{Sample, SampleSource};
 use std::collections::HashSet;
@@ -9,6 +10,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 const LAUNCHD: u32 = 1;
 /// From `sys/proc_info.h`. The libc crate does not have it.
 const PROC_PPID_ONLY: u32 = 6;
+/// From `sys/proc_info_private.h`, like `Identity`.
+const PROC_PIDUNIQIDENTIFIERINFO: i32 = 17;
 
 /// Cumulative usage of one process.
 #[derive(Clone, Copy)]
@@ -44,14 +47,38 @@ fn usage(pid: i32) -> io::Result<Usage> {
     })
 }
 
-/// Parent and number of threads. `None` for zombies.
-fn parent_and_threads(pid: i32) -> Option<(u32, u32)> {
+/// `struct proc_uniqidentifierinfo`. The kernel never reuses these numbers, and `parent_version`
+/// still names the original parent after launchd has adopted the process.
+#[repr(C)]
+struct Identity {
+    executable: [u8; 16],
+    unique: u64,
+    parent_unique: u64,
+    version: i32,
+    parent_version: i32,
+    reserved: [u64; 2],
+}
+
+/// Works for zombies and for processes of other users too.
+fn identity(pid: i32) -> Option<Identity> {
+    const FIND_ZOMBIES: u64 = 1;
+    let size = size_of::<Identity>() as i32;
+    // SAFETY: the flavor matches the type of `id`, and `size` is its size.
+    unsafe {
+        let mut id: Identity = std::mem::zeroed();
+        let got = libc::proc_pidinfo(pid, PROC_PIDUNIQIDENTIFIERINFO, FIND_ZOMBIES, (&raw mut id).cast(), size);
+        (got == size).then_some(id)
+    }
+}
+
+/// Number of threads. `None` for zombies.
+fn threads(pid: i32) -> Option<u32> {
     let size = size_of::<libc::proc_taskallinfo>() as i32;
     // SAFETY: the flavor matches the type of `info`, and `size` is its size.
     unsafe {
         let mut info: libc::proc_taskallinfo = std::mem::zeroed();
         let got = libc::proc_pidinfo(pid, libc::PROC_PIDTASKALLINFO, 0, (&raw mut info).cast(), size);
-        (got == size).then_some((info.pbsd.pbi_ppid, info.ptinfo.pti_threadnum as u32))
+        (got == size).then_some(info.ptinfo.pti_threadnum as u32)
     }
 }
 
@@ -104,21 +131,32 @@ pub struct Now {
     pub footprint: u64,
 }
 
-#[derive(Default)]
 pub struct Tree {
+    /// Reports every fork in the tree, see `forked`.
+    queue: Arc<Kqueue>,
     root: i32,
+    root_version: i32,
     /// Parents come before their children. Reading in this order can miss the usage of a child
     /// that is reaped in between, for one sample. The other order could count it twice.
     processes: Vec<Process>,
     /// Usage of processes that are gone and that no living process has inherited.
     gone_ticks: u64,
     gone_orphan_ticks: u64,
+    /// Last reading of the main process, including all children it has reaped.
+    root_ticks: u64,
     gone_read: u64,
     gone_written: u64,
     /// Highest sum so far, because time never runs back.
     seen_ticks: u64,
     orphans: u32,
     denied: HashSet<i32>,
+    /// `unique` and `version` of every process of the tree, also of those that are gone.
+    known: HashSet<u64>,
+    known_versions: HashSet<i32>,
+    /// Children of launchd that are not part of the tree as far as we can tell.
+    foreign: HashSet<i32>,
+    /// Those of them that may be part of it after all.
+    untraced: Vec<i32>,
     list: Vec<i32>,
 }
 
@@ -127,15 +165,116 @@ pub fn lock(tree: &Mutex<Tree>) -> MutexGuard<'_, Tree> {
 }
 
 impl Tree {
+    pub fn new(queue: Arc<Kqueue>) -> Tree {
+        Tree {
+            queue,
+            root: 0,
+            root_version: 0,
+            processes: Vec::new(),
+            gone_ticks: 0,
+            gone_orphan_ticks: 0,
+            root_ticks: 0,
+            gone_read: 0,
+            gone_written: 0,
+            seen_ticks: 0,
+            orphans: 0,
+            denied: HashSet::new(),
+            known: HashSet::new(),
+            known_versions: HashSet::new(),
+            foreign: HashSet::new(),
+            untraced: Vec::new(),
+            list: Vec::new(),
+        }
+    }
+
+    /// Remembers which children launchd has already. Call before the target starts.
+    pub fn survey(&mut self) {
+        children(LAUNCHD as i32, &mut self.list);
+        self.foreign.extend(&self.list);
+    }
+
     /// Starts following a process that was just created.
     pub fn begin(&mut self, root: i32) {
         self.root = root;
-        self.add(root);
+        self.root_version = identity(root).map_or(0, |id| id.version);
+        self.add(root, false);
+        self.forked(root); // it may have been faster than us
     }
 
-    fn add(&mut self, pid: i32) {
+    /// Looks for new children at once. A daemon loses its parent within a fraction of a
+    /// millisecond, and is recognized later only if that parent was seen.
+    pub fn forked(&mut self, parent: i32) {
+        let mut at = self.processes.len();
+        self.add_children(parent);
+        while let Some(new) = self.processes.get(at) {
+            let pid = new.pid;
+            self.add_children(pid);
+            at += 1;
+        }
+    }
+
+    fn add_children(&mut self, parent: i32) {
+        let mut list = std::mem::take(&mut self.list);
+        children(parent, &mut list);
+        for child in &list {
+            if !self.processes.iter().any(|p| p.pid == *child) {
+                self.add(*child, false);
+            }
+        }
+        self.list = list;
+    }
+
+    /// Finds processes that launchd took over before they were seen. Returns whether there were any.
+    fn adopt(&mut self) -> bool {
+        let before = self.processes.len();
+        let mut list = std::mem::take(&mut self.list);
+        children(LAUNCHD as i32, &mut list);
+        list.sort_unstable();
+        self.foreign.retain(|pid| list.binary_search(pid).is_ok());
+        // Includes zombies that their parent did not reap before it exited.
+        for p in self.processes.iter_mut().filter(|p| !p.orphan && list.binary_search(&p.pid).is_ok()) {
+            p.orphan = true;
+            self.orphans += 1;
+        }
+        for &pid in &list {
+            if self.foreign.contains(&pid) || self.processes.iter().any(|p| p.pid == pid) {
+                continue;
+            }
+            let Some(id) = identity(pid) else { continue };
+            if self.known.contains(&id.parent_unique) || self.known_versions.contains(&id.parent_version) {
+                self.add(pid, true);
+            } else {
+                self.foreign.insert(pid);
+                // Its parent was created after the target and is gone. That does not prove that
+                // it came from the target, so it must be neither measured nor killed.
+                if id.parent_version > self.root_version && usage(pid).is_ok() {
+                    self.untraced.push(pid);
+                }
+            }
+        }
+        self.list = list;
+        self.processes.len() > before
+    }
+
+    fn add(&mut self, pid: i32, orphan: bool) {
+        // Even if the process is gone a moment later, its children can be recognized by this.
+        if let Some(id) = identity(pid) {
+            self.known.insert(id.unique);
+            self.known_versions.insert(id.version);
+        }
         match usage(pid) {
-            Ok(usage) => self.processes.push(Process { pid, usage, orphan: false }),
+            Ok(usage) => {
+                self.processes.push(Process { pid, usage, orphan });
+                self.orphans += u32::from(orphan);
+                // Fails if the process has exited, and then it cannot fork either.
+                let _ = self.queue.apply(event(
+                    pid as usize,
+                    libc::EVFILT_PROC,
+                    libc::EV_ADD | libc::EV_CLEAR,
+                    libc::NOTE_FORK,
+                    0,
+                ));
+            }
             Err(e) if e.raw_os_error() == Some(libc::EPERM) => {
                 self.denied.insert(pid);
             }
@@ -159,44 +298,45 @@ impl Tree {
     pub fn refresh(&mut self) -> Now {
         let mut now = Now::default();
         let mut at = 0;
-        while let Some(p) = self.processes.get_mut(at) {
-            match usage(p.pid) {
-                Ok(new) if new.started == p.usage.started => p.usage = new,
-                _ => {
-                    self.retire(at);
-                    continue;
-                }
+        loop {
+            self.read_from(&mut at, &mut now);
+            if !self.adopt() {
+                break;
             }
-            if let Some((parent, threads)) = parent_and_threads(p.pid) {
-                if parent == LAUNCHD && !p.orphan {
-                    p.orphan = true;
-                    self.orphans += 1;
-                }
-                now.processes += 1;
-                now.threads += threads;
-                now.rss += p.usage.rss;
-                now.rss_max = now.rss_max.max(p.usage.rss);
-                now.footprint += p.usage.footprint;
-                let mut list = std::mem::take(&mut self.list);
-                children(p.pid, &mut list);
-                for child in &list {
-                    if !self.processes.iter().any(|p| p.pid == *child) {
-                        self.add(*child); // read later in this same loop
-                    }
-                }
-                self.list = list;
-            }
-            at += 1;
         }
         let living: u64 = self.processes.iter().map(|p| p.usage.cpu_ticks).sum();
         self.seen_ticks = self.seen_ticks.max(self.gone_ticks + living);
         now
     }
 
+    /// Reads all processes from position `at` on, including children found on the way.
+    fn read_from(&mut self, at: &mut usize, now: &mut Now) {
+        while let Some(p) = self.processes.get_mut(*at) {
+            match usage(p.pid) {
+                Ok(new) if new.started == p.usage.started => p.usage = new,
+                _ => {
+                    self.retire(*at);
+                    continue;
+                }
+            }
+            if let Some(threads) = threads(p.pid) {
+                now.processes += 1;
+                now.threads += threads;
+                now.rss += p.usage.rss;
+                now.rss_max = now.rss_max.max(p.usage.rss);
+                now.footprint += p.usage.footprint;
+                let pid = p.pid;
+                self.add_children(pid);
+            }
+            *at += 1;
+        }
+    }
+
     /// Takes the last reading of the main process. Call while it is a zombie.
     pub fn end_root(&mut self) {
         self.refresh();
         if let Some(at) = self.processes.iter().position(|p| p.pid == self.root) {
+            self.root_ticks = self.processes[at].usage.cpu_ticks;
             self.retire(at);
         }
     }
@@ -215,6 +355,11 @@ impl Tree {
         ticks_to_us(self.seen_ticks)
     }
 
+    /// CPU time of the main process and the children it has reaped.
+    pub fn root_us(&self) -> u64 {
+        ticks_to_us(self.root_ticks)
+    }
+
     /// CPU time that no `wait4` will report.
     pub fn orphan_us(&self) -> u64 {
         let living: u64 = self.processes.iter().filter(|p| p.orphan).map(|p| p.usage.cpu_ticks).sum();
@@ -230,6 +375,11 @@ impl Tree {
     /// Processes that lost their parent so far.
     pub fn orphans(&self) -> u32 {
         self.orphans
+    }
+
+    /// Processes that lost their parent during the run and may belong to the tree.
+    pub fn untraced(&self) -> &[i32] {
+        &self.untraced
     }
 
     /// Processes that could not be read because they belong to another user.

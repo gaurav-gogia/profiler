@@ -9,9 +9,11 @@ usage: hw-workloads <workload>
   io <write> <read>           write and read bytes in the last instant before exit
   disk <mib> <file>           write a file and force it to storage
   tree <children> <grandchildren>  every process writes 100000 bytes and burns 20 ms
-  orphans <n>                 n double-forked processes outlive the main one by about 100 ms
-  daemons <n> <ms>            n orphans run for <ms>, the main process exits at once
+  orphans <n> [linger]        n double-forked processes outlive the main one by about 100 ms
+  daemons <n> <ms> [linger]   n orphans run for <ms>, the main process exits at once
+                              the process in between lives for <linger> ms before it forks
   sigign <n>                  ignore SIGCHLD, so the kernel reaps the children
+  zombies <n>                 exit without reaping n children that burned 50 ms each
   threads <n> <ms>            hold n extra threads for <ms>
   short-lived <n>             n children, one after the other, 100000 bytes written each
   sleep <ms>                  sleep
@@ -74,14 +76,14 @@ pub fn main() {
             children.into_iter().for_each(reap);
             unit();
         }
-        ["orphans", n] => orphans(number(n), || {
+        ["orphans", n, ref linger @ ..] => orphans(number(n), linger.first().map_or(0, |ms| number(ms)), || {
             sleep(100);
             write_null(100_000);
             burn(50);
         }),
-        ["daemons", n, ms] => {
+        ["daemons", n, ms, ref linger @ ..] => {
             let ms = number(ms);
-            orphans(number(n), || sleep(ms));
+            orphans(number(n), linger.first().map_or(0, |ms| number(ms)), || sleep(ms));
         }
         ["sigign", n] => {
             // SAFETY: SIG_IGN is a valid disposition.
@@ -95,6 +97,12 @@ pub fn main() {
             // Blocks until every child is gone, then fails with ECHILD.
             // SAFETY: a null status pointer is allowed.
             unsafe { libc::waitpid(-1, std::ptr::null_mut(), 0) };
+        }
+        ["zombies", n] => {
+            for _ in 0..number(n) {
+                fork(|| burn(50));
+            }
+            sleep(400);
         }
         ["threads", n, ms] => {
             let ms = number(ms);
@@ -223,9 +231,12 @@ fn reap(pid: i32) {
 }
 
 /// Double-forks, so the processes are reparented as soon as they start.
-fn orphans(n: u64, f: impl Fn()) {
+fn orphans(n: u64, linger: u64, f: impl Fn()) {
     for _ in 0..n {
         reap(fork(|| {
+            if linger > 0 {
+                sleep(linger);
+            }
             fork(&f);
         }));
     }

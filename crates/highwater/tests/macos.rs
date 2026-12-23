@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 const MS: f64 = 1e6;
 const MIB: f64 = 1024.0 * 1024.0;
+/// Milliseconds that the parent of an orphan lives, so that a busy machine sees it too.
+const LINGER: &str = "100";
 
 fn alive(workload: &str) -> bool {
     Command::new("pgrep").args(["-f", workload]).output().unwrap().status.success()
@@ -45,15 +47,23 @@ fn reaped_descendants_are_counted_exactly() {
 
 #[test]
 fn orphans_are_sampled_and_say_so() {
-    let r = run(&["--orphans", "wait"], &["orphans", "2"]);
+    let r = run(&["--orphans", "wait"], &["orphans", "2", LINGER]);
     r.assert_near("cpu.total", 105.0 * MS, 30.0 * MS);
     assert_eq!(r.quality("cpu.total"), "estimated");
     assert!(r.json["warnings"].to_string().contains("never reaped"), "{}", r.json["warnings"]);
 }
 
 #[test]
-fn ignored_sigchld_is_detected() {
+fn ignored_sigchld_does_not_count_children_twice() {
     let r = run(&[], &["sigign", "2"]);
+    r.assert_near("cpu.total", 105.0 * MS, 30.0 * MS);
+    assert_eq!(r.quality("cpu.total"), "exact");
+    assert!(r.json["warnings"].to_string().contains("ignores SIGCHLD"), "{}", r.json["warnings"]);
+}
+
+#[test]
+fn children_that_are_never_reaped_still_count() {
+    let r = run(&[], &["zombies", "2"]);
     r.assert_near("cpu.total", 105.0 * MS, 30.0 * MS);
     assert_eq!(r.quality("cpu.total"), "estimated");
 }
@@ -135,16 +145,24 @@ fn ctrl_c_gives_a_partial_result() {
 #[test]
 fn orphan_policies() {
     let start = Instant::now();
-    run(&[], &["daemons", "3", "3001"]);
+    run(&[], &["daemons", "3", "3001", LINGER]);
     assert!(start.elapsed() < Duration::from_secs(2), "kill must not wait");
     assert!(!alive("daemons 3 3001"), "orphans must be dead");
     // The orphans must not hold the pipe that this test reads to the end.
-    let r = run(&["--orphans", "leave", "--stderr", "null"], &["daemons", "3", "3002"]);
+    let r = run(&["--orphans", "leave", "--stderr", "null"], &["daemons", "3", "3002", LINGER]);
     assert!(alive("daemons 3 3002"), "orphans must be left alone");
     assert!(r.json["warnings"].to_string().contains("still running"));
     let start = Instant::now();
-    run(&["--orphans", "wait"], &["daemons", "1", "700"]);
+    run(&["--orphans", "wait"], &["daemons", "1", "700", LINGER]);
     assert!(start.elapsed() >= Duration::from_millis(700));
+}
+
+#[test]
+fn a_quick_daemon_is_stopped_or_reported() {
+    // Its parent lives for a fraction of a millisecond, so finding it is a matter of luck.
+    let r = run(&["--stdout", "null", "--stderr", "null"], &["daemons", "1", "3003"]);
+    let warnings = r.json["warnings"].to_string();
+    assert!(!alive("daemons 1 3003") || warnings.contains("lost their parent"), "{warnings}");
 }
 
 #[test]

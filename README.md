@@ -7,7 +7,7 @@
 
 **Measure what a program really uses, including everything it starts.**
 
-A command line profiler for CPU time, memory, threads and IO on Linux and Windows. macOS support is new and [not tested yet](#platforms).
+A command line profiler for CPU time, memory, threads and IO on Linux and Windows. macOS support is [experimental](#platforms).
 
 [Install](#install) ·
 [Quick start](#quick-start) ·
@@ -166,12 +166,12 @@ Two memory figures appear because they answer different questions. **Memory peak
 | Read and write calls | Exact | Exact | Not available |
 | Storage IO | Exact | Not available | Estimated |
 | Context switches | Exact | Not available | Exact |
-| Tested on | Ubuntu 24.04 in WSL2, kernel 6.18 | Windows 11, build 26300 | Nothing yet |
+| Tested on | Ubuntu 24.04 in WSL2, kernel 6.18 | Windows 11, build 26300 | GitHub Actions only |
 
 Values with the same name can differ in detail between systems, so compare runs from one system only.
 
 > [!WARNING]
-> The macOS version compiles, but nobody has run it on a Mac yet. Do not rely on its numbers until its tests have passed.
+> The macOS version has only been tested on the virtual Macs of GitHub Actions. Do not rely on its numbers yet.
 
 ## Accuracy
 

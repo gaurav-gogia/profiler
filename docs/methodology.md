@@ -133,14 +133,16 @@ Comparison with `profiler.py` at 50 ms, for metrics with the same definition, fr
 | Hold 100 MiB for 1.5 s | Peak RSS of the main process | 103.81 MiB | 103.82 MiB |
 | 19 ms program that writes 12,345,678 bytes | Written bytes | Crashed | 12,345,678 |
 
-## macOS: designed from the kernel source, not measured
+## macOS: designed from the kernel source, tested only in CI
 
-There are no measurements for macOS yet. The backend was written without a Mac, and has only been compiled. The design rests on [Apple's published kernel source](https://github.com/apple-oss-distributions/xnu), read on 2026-12-23:
+The backend was written without a Mac. Its only tests run on the virtual Macs of GitHub Actions, and there are no measurements of its overhead. The design rests on [Apple's published kernel source](https://github.com/apple-oss-distributions/xnu), read on 2026-12-23:
 
 | Question | Finding in the source |
 |---|---|
 | Does `wait4` include descendants? | Yes, those that were reaped by their parent (`kern_exit.c`, `ruadd`) |
 | Who gets the usage of orphans? | launchd. There is no equivalent of a child subreaper, so it has to be sampled |
+| Can an orphan still be recognized? | Yes. `p_puniqueid` and `p_orig_ppidversion` name its original parent after launchd has adopted it (`kern_proc.c`, `kern_fork.c`). `highwater` must have seen that parent, so it looks for new processes at every fork and not only at every sample |
+| What if a parent ignores `SIGCHLD`? | `wait4` counts its children once, `proc_pid_rusage` counts them twice (`kern_exit.c`, `update_rusage_info_child`). The total therefore comes from `wait4` |
 | Can a zombie still be read? | Yes, `proc_pid_rusage` returns the saved usage (`proc_info.c`) |
 | Can other users' processes be read? | No, only by root (`proc_security_policy`) |
 | Are bytes per system call counted? | No such counter was found in `rusage_info`, only storage IO |

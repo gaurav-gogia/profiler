@@ -13,10 +13,13 @@ use std::os::unix::process::ExitStatusExt;
 use std::process::{Command, ExitStatus};
 use std::sync::{Arc, Mutex};
 
+/// How many process ids a warning names.
+const MAX_LISTED: usize = 5;
+
 struct MacTarget {
     command: Command,
     program: String,
-    queue: Kqueue,
+    queue: Arc<Kqueue>,
     signals: &'static Signals,
     tree: Arc<Mutex<Tree>>,
     /// Main process. Valid until it is reaped.
@@ -38,7 +41,7 @@ pub fn launch(spec: LaunchSpec) -> Result<Box<dyn Target>, Error> {
         });
     }
     let signals = signals().context("install signal handlers")?;
-    let queue = Kqueue::new().context("create an event queue")?;
+    let queue = Arc::new(Kqueue::new().context("create an event queue")?);
     for stream in [&signals.interrupt, &signals.terminate] {
         let fd = stream.as_raw_fd() as usize;
         queue.apply(event(fd, libc::EVFILT_READ, libc::EV_ADD, 0, 0)).context("watch for signals")?;
@@ -57,9 +60,9 @@ pub fn launch(spec: LaunchSpec) -> Result<Box<dyn Target>, Error> {
     Ok(Box::new(MacTarget {
         command,
         program,
+        tree: Arc::new(Mutex::new(Tree::new(queue.clone()))),
         queue,
         signals,
-        tree: Arc::default(),
         pid: None,
         exited_early: false,
         usage: Usage::default(),
@@ -73,7 +76,7 @@ impl MacTarget {
     fn poll(&self, deadline_ns: Option<u64>) -> Result<Option<Event>, Error> {
         loop {
             let left = deadline_ns.map(|d| d.saturating_sub(monotonic_ns()));
-            let mut events = [event(0, 0, 0, 0, 0); 3];
+            let mut events = [event(0, 0, 0, 0, 0); 16];
             let count = match self.queue.wait(&mut events, left) {
                 Ok(n) => n,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
@@ -82,8 +85,15 @@ impl MacTarget {
             if count == 0 {
                 return Ok(Some(Event::Deadline));
             }
+            let mut exited = false;
+            for e in events[..count].iter().filter(|e| e.filter == libc::EVFILT_PROC) {
+                exited |= e.fflags & libc::NOTE_EXIT != 0; // only watched for the main process
+                if e.fflags & libc::NOTE_FORK != 0 {
+                    lock(&self.tree).forked(e.ident as i32);
+                }
+            }
             // An exit wins over a signal that arrived at the same time.
-            if events[..count].iter().any(|e| e.filter == libc::EVFILT_PROC) {
+            if exited {
                 return Ok(None);
             }
             if take_byte(&self.signals.interrupt) {
@@ -91,6 +101,10 @@ impl MacTarget {
             }
             if take_byte(&self.signals.terminate) {
                 return Ok(Some(Event::Terminate));
+            }
+            // Otherwise a target that forks all the time could put off its timeout.
+            if left == Some(0) {
+                return Ok(Some(Event::Deadline));
             }
         }
     }
@@ -144,6 +158,7 @@ impl Target for MacTarget {
     fn start(&mut self) -> Result<Started, Error> {
         // Held until the process is known, so no sample shows an empty tree after the start.
         let mut tree = lock(&self.tree);
+        tree.survey();
         let before_spawn_ns = monotonic_ns();
         let child = match self.command.spawn() {
             Ok(child) => child,
@@ -155,7 +170,9 @@ impl Target for MacTarget {
         self.pid = Some(pid);
         tree.begin(pid);
         drop(tree);
-        match self.queue.apply(event(pid as usize, libc::EVFILT_PROC, libc::EV_ADD, libc::NOTE_EXIT, 0)) {
+        // Replaces the event that only reports forks.
+        let (flags, notes) = (libc::EV_ADD | libc::EV_CLEAR, libc::NOTE_EXIT | libc::NOTE_FORK);
+        match self.queue.apply(event(pid as usize, libc::EVFILT_PROC, flags, notes, 0)) {
             Ok(()) => {}
             Err(e) if e.raw_os_error() == Some(libc::ESRCH) => self.exited_early = true,
             Err(e) => return Err(e).context("watch the target"),
@@ -218,11 +235,34 @@ impl Target for MacTarget {
                 tree.denied()
             ));
         }
+        if !tree.untraced().is_empty() {
+            let pids: Vec<_> = tree.untraced().iter().take(MAX_LISTED).map(i32::to_string).collect();
+            let more = if tree.untraced().len() > MAX_LISTED { ", ..." } else { "" };
+            self.warnings.push(format!(
+                "{} background processes lost their parent before they could be traced (pid {}{more}); \
+                 if the program started them, they are neither measured nor stopped",
+                tree.untraced().len(),
+                pids.join(", ")
+            ));
+        }
         let reaped_us = self.usage.user_us + self.usage.sys_us;
-        let seen_us = tree.seen_us();
         // The two clocks differ slightly, so a small excess means nothing.
-        let partial = tree.orphans() > 0 || seen_us > reaped_us + reaped_us / 100 + 3_000;
-        let cpu_us = if partial { seen_us.max(reaped_us + tree.orphan_us()) } else { reaped_us };
+        let limit_us = reaped_us + reaped_us / 100 + 3_000;
+        // If a parent ignores SIGCHLD, the kernel adds its children to `ri_child_user_time` twice,
+        // but only once to what `wait4` returns.
+        let doubled = tree.root_us() > limit_us;
+        // Otherwise an excess belongs to children that were never reaped by their parent.
+        let unreaped = !doubled && tree.seen_us() > limit_us;
+        let partial = tree.orphans() > 0 || unreaped;
+        if doubled {
+            self.warnings.push(
+                "a process ignores SIGCHLD, and macOS then counts its children twice in the samples; \
+                 CPU peaks and percentiles may be too high, the CPU total is not affected"
+                    .into(),
+            );
+        }
+        let known_us = reaped_us + tree.orphan_us();
+        let cpu_us = if unreaped { known_us.max(tree.seen_us()) } else { known_us };
         let user_us = (u128::from(cpu_us) * u128::from(self.usage.user_us) / u128::from(reaped_us.max(1))) as u64;
         let (read, written) = tree.storage();
         Ok(FinalCounters {
