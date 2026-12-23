@@ -31,7 +31,7 @@ jobs:
           for shell in bash zsh fish powershell; do "$bin" completions "$shell" > "completions/$shell"; done
           cp "$bin" .
           name=highwater-$GITHUB_REF_NAME-${{ matrix.target }}.tar.gz
-          tar czf "dist/$name" "highwater${{ matrix.exe }}" highwater.1 completions README.md docs
+          tar czf "dist/$name" "highwater${{ matrix.exe }}" highwater.1 completions README.md assets docs
           cd dist && sha256sum "$name" > "$name.sha256"
       - uses: actions/upload-artifact@v7
         with:
