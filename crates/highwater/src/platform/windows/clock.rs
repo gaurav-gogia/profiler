@@ -30,7 +30,10 @@ fn ns_per_cycle() -> Option<f64> {
 #[cfg(target_arch = "x86_64")]
 fn measure_rate() -> Option<f64> {
     use std::arch::x86_64::{__cpuid, _rdtsc};
-    let constant = __cpuid(0x8000_0000).eax >= 0x8000_0007 && __cpuid(0x8000_0007).edx & (1 << 8) != 0;
+    #[allow(unused_unsafe)] // only older compilers require the block
+    // SAFETY: every x86-64 processor has this instruction.
+    let cpuid = |leaf| unsafe { __cpuid(leaf) };
+    let constant = cpuid(0x8000_0000).eax >= 0x8000_0007 && cpuid(0x8000_0007).edx & (1 << 8) != 0;
     if !constant {
         return None;
     }

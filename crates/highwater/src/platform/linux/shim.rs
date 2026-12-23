@@ -5,7 +5,8 @@
 //! sampling. Its small memory footprint also keeps the `ru_maxrss` floor low, because
 //! that value carries over from the forking process.
 use super::{monotonic_ns, parse};
-use crate::platform::{Exit, IoTotals, Usage};
+use crate::platform::unix::reap;
+use crate::platform::{Exit, IoTotals, SyscallIo, Usage};
 use rustix::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd};
 use rustix::net::{RecvFlags, SendFlags};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -172,7 +173,7 @@ fn run(socket: &OwnedFd) -> io::Result<()> {
     let mut orphans = 0;
     let left_running = loop {
         match reap(-1, if wait { 0 } else { libc::WNOHANG }, &mut usage) {
-            Ok(0) => break true,
+            Ok((0, _)) => break true,
             Ok(_) => orphans += 1,
             Err(e) if e.raw_os_error() == Some(libc::ECHILD) => break false,
             Err(e) => return Err(e),
@@ -186,10 +187,12 @@ fn run(socket: &OwnedFd) -> io::Result<()> {
     // that reports exec errors (0 bytes), and the "0" written to join the cgroup.
     let joined = u64::from(cgroup.is_some());
     let io = IoTotals {
-        rchar: last.rchar.saturating_sub(baseline.rchar + baseline_len as u64),
-        wchar: last.wchar.saturating_sub(baseline.wchar + joined),
-        syscr: last.syscr.saturating_sub(baseline.syscr + 2),
-        syscw: last.syscw.saturating_sub(baseline.syscw + joined),
+        syscalls: Some(SyscallIo {
+            rchar: last.rchar.saturating_sub(baseline.rchar + baseline_len as u64),
+            wchar: last.wchar.saturating_sub(baseline.wchar + joined),
+            syscr: last.syscr.saturating_sub(baseline.syscr + 2),
+            syscw: last.syscw.saturating_sub(baseline.syscw + joined),
+        }),
         read_bytes: Some(last.read_bytes.saturating_sub(baseline.read_bytes)),
         write_bytes: Some(last.write_bytes.saturating_sub(baseline.write_bytes)),
     };
@@ -233,35 +236,5 @@ fn peek_exited() -> io::Result<(i32, Exit)> {
         if e.kind() != io::ErrorKind::Interrupted {
             return Err(e);
         }
-    }
-}
-
-/// Reaps one child and adds its usage. Returns its pid, or 0 if none is dead yet.
-fn reap(pid: i32, flags: i32, total: &mut Usage) -> io::Result<i32> {
-    loop {
-        // SAFETY: both out-pointers are valid for the duration of the call.
-        let (got, ru) = unsafe {
-            let mut ru: libc::rusage = std::mem::zeroed();
-            let mut status = 0;
-            (libc::wait4(pid, &mut status, flags, &mut ru), ru)
-        };
-        if got < 0 {
-            let e = io::Error::last_os_error();
-            if e.kind() == io::ErrorKind::Interrupted {
-                continue;
-            }
-            return Err(e);
-        }
-        if got > 0 {
-            let us = |t: libc::timeval| t.tv_sec as u64 * 1_000_000 + t.tv_usec as u64;
-            total.user_us += us(ru.ru_utime);
-            total.sys_us += us(ru.ru_stime);
-            total.maxrss = total.maxrss.max(ru.ru_maxrss as u64 * 1024);
-            total.minflt += ru.ru_minflt as u64;
-            *total.majflt.get_or_insert(0) += ru.ru_majflt as u64;
-            *total.nvcsw.get_or_insert(0) += ru.ru_nvcsw as u64;
-            *total.nivcsw.get_or_insert(0) += ru.ru_nivcsw as u64;
-        }
-        return Ok(got);
     }
 }

@@ -167,8 +167,8 @@ impl Store {
                     s.tasks,
                     slow(s.procs.into()),
                     slow(s.rss),
-                    slow(s.rchar),
-                    slow(s.wchar)
+                    s.rchar.map(|v| v as i64),
+                    s.wchar.map(|v| v as i64)
                 ])?;
             }
             for (key, value) in &run.annotations {
@@ -327,7 +327,8 @@ impl Store {
         )?;
         let rows = q.query_map([id], |r| {
             let int = |i: usize| r.get::<_, i64>(i).map(|v| v as u64);
-            let slow = |i: usize| r.get::<_, Option<i64>>(i).map(|v| v.unwrap_or(0) as u64);
+            let optional = |i: usize| r.get::<_, Option<i64>>(i).map(|v| v.map(|v| v as u64));
+            let slow = |i: usize| optional(i).map(Option::unwrap_or_default);
             Ok(Sample {
                 t_ns: int(0)?,
                 late_ns: r.get(1)?,
@@ -339,8 +340,8 @@ impl Store {
                 procs: slow(6)? as u32,
                 rss: slow(7)?,
                 rss_max: 0, // only its peak matters, and that is a metric
-                rchar: slow(8)?,
-                wchar: slow(9)?,
+                rchar: optional(8)?,
+                wchar: optional(9)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)

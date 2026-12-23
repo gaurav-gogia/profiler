@@ -61,11 +61,11 @@ pub fn summarize(input: &Inputs, warnings: &mut Vec<String>) -> Vec<Metric> {
     // ---- completeness of the exit accounting ----
     let reaped_us = c.usage.user_us + c.usage.sys_us;
     let cpu_us = c.cpu_us.unwrap_or(reaped_us);
-    let seen_io = slow.last().map_or(0, |s| s.rchar + s.wchar);
+    let seen_io = slow.last().map_or(0, |s| s.rchar.unwrap_or(0) + s.wchar.unwrap_or(0));
     let lost_cpu = cpu_us as f64 > reaped_us as f64 * 1.01 + 3_000.0;
     // Sampled totals include a few bytes of the helper process.
-    let lost_io = seen_io > c.io.rchar + c.io.wchar + 4_096;
-    let incomplete = c.left_running || lost_cpu || lost_io;
+    let lost_io = c.io.syscalls.is_some_and(|io| seen_io > io.rchar + io.wchar + 4_096);
+    let incomplete = c.left_running || c.usage_partial || lost_cpu || lost_io;
     if c.left_running {
         warnings.push("some processes were still running at the end; totals do not include all of their usage".into());
     } else if incomplete {
@@ -158,25 +158,35 @@ pub fn summarize(input: &Inputs, warnings: &mut Vec<String>) -> Vec<Metric> {
     out.push(sampled(m::PROCS_AVG, level(&slow, |s| s.procs), proc_source));
 
     // ---- IO ----
-    let mut total = |def, v: Option<u64>, source: &Cow<'static, str>| {
-        let v = v.map(|v| v as f64);
-        out.push(Metric::from_option(def, v, reaped_quality, source.clone(), from.no_event_counter));
+    let syscalls = c.io.syscalls;
+    let mut total = |def, v: Option<f64>, quality, source: Cow<'static, str>| {
+        out.push(Metric::from_option(def, v, quality, source, from.no_event_counter));
     };
-    total(m::IO_RCHAR, Some(c.io.rchar), &io_source);
-    total(m::IO_WCHAR, Some(c.io.wchar), &io_source);
-    total(m::IO_SYSCR, Some(c.io.syscr), &io_source);
-    total(m::IO_SYSCW, Some(c.io.syscw), &io_source);
-    total(m::IO_READ_BYTES, c.io.read_bytes, &io_source);
-    total(m::IO_WRITE_BYTES, c.io.write_bytes, &io_source);
+    total(m::IO_RCHAR, syscalls.map(|io| io.rchar as f64), reaped_quality, io_source.clone());
+    total(m::IO_WCHAR, syscalls.map(|io| io.wchar as f64), reaped_quality, io_source.clone());
+    total(m::IO_SYSCR, syscalls.map(|io| io.syscr as f64), reaped_quality, io_source.clone());
+    total(m::IO_SYSCW, syscalls.map(|io| io.syscw as f64), reaped_quality, io_source);
+    let (storage_quality, storage_source) = if c.storage_sampled {
+        (Estimated, format!("{}, lower bound", from.storage).into())
+    } else {
+        (reaped_quality, reaped_source(from.storage))
+    };
+    total(m::IO_READ_BYTES, c.io.read_bytes.map(|v| v as f64), storage_quality, storage_source.clone());
+    total(m::IO_WRITE_BYTES, c.io.write_bytes.map(|v| v as f64), storage_quality, storage_source);
     let per_second = |v: u64| v as f64 * 1e9 / span_ns as f64;
-    out.push(Metric::new(m::IO_READ_AVG, per_second(c.io.rchar), reaped_quality, "syscall bytes / wall time"));
-    out.push(Metric::new(m::IO_WRITE_AVG, per_second(c.io.wchar), reaped_quality, "syscall bytes / wall time"));
+    let average = "syscall bytes / wall time";
+    total(m::IO_READ_AVG, syscalls.map(|io| per_second(io.rchar)), reaped_quality, average.into());
+    total(m::IO_WRITE_AVG, syscalls.map(|io| per_second(io.wchar)), reaped_quality, average.into());
     for (def, get, last) in [
-        (m::IO_READ_PEAK, (|s| s.rchar) as fn(&Sample) -> u64, c.io.rchar),
-        (m::IO_WRITE_PEAK, |s| s.wchar, c.io.wchar),
+        (m::IO_READ_PEAK, (|s| s.rchar) as fn(&Sample) -> Option<u64>, syscalls.map(|io| io.rchar)),
+        (m::IO_WRITE_PEAK, |s| s.wchar, syscalls.map(|io| io.wchar)),
     ] {
+        let Some(last) = last else {
+            out.push(Metric::missing(def, from.no_event_counter));
+            continue;
+        };
         let mut p = vec![(start, 0.0)];
-        p.extend(slow.iter().map(|s| (s.t_ns, get(s) as f64)));
+        p.extend(slow.iter().filter_map(|s| Some((s.t_ns, get(s)? as f64))));
         let sofar = p[p.len() - 1];
         if sofar.0 < end {
             p.push((end, (last as f64).max(sofar.1)));
@@ -252,7 +262,7 @@ pub fn summarize(input: &Inputs, warnings: &mut Vec<String>) -> Vec<Metric> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::platform::{IoTotals, Usage};
+    use crate::platform::{IoTotals, SyscallIo, Usage};
 
     fn summary(c: &FinalCounters, samples: &[Sample], exit_ns: u64) -> (Vec<Metric>, Vec<String>) {
         let mut warnings = Vec::new();
@@ -286,7 +296,11 @@ mod tests {
         FinalCounters {
             cpu_us: Some(cpu_us),
             usage: Usage { user_us: reaped_us, ..Default::default() },
-            io: IoTotals { wchar: 100, ..Default::default() },
+            io: IoTotals {
+                syscalls: Some(SyscallIo { wchar: 100, ..Default::default() }),
+                read_bytes: Some(200),
+                write_bytes: Some(300),
+            },
             ..Default::default()
         }
     }
@@ -306,6 +320,28 @@ mod tests {
         let (metrics, _) = summary(&counters(3_000_000, 3_000_000), &[], 2_000_000_000);
         assert_eq!(get(&metrics, m::CPU_AVG_CORES).value(), Some(1.5));
         assert_eq!(get(&metrics, m::CPU_AVG_MACHINE).value(), Some(37.5));
+    }
+
+    #[test]
+    fn missing_syscall_counters_are_not_zero() {
+        let mut c = counters(1_000, 1_000);
+        c.io.syscalls = None;
+        c.storage_sampled = true;
+        let (metrics, _) = summary(&c, &[], 200_000_000);
+        for def in [m::IO_RCHAR, m::IO_SYSCW, m::IO_READ_AVG, m::IO_WRITE_PEAK] {
+            assert_eq!(get(&metrics, def).value(), None, "{}", def.id);
+        }
+        assert_eq!(get(&metrics, m::IO_WRITE_BYTES).quality, Quality::Estimated);
+        assert_eq!(get(&metrics, m::CPU_TOTAL).quality, Quality::Exact);
+    }
+
+    #[test]
+    fn known_gaps_in_the_usage_make_it_a_lower_bound() {
+        let mut c = counters(1_000, 1_000);
+        c.usage_partial = true;
+        let (metrics, warnings) = summary(&c, &[], 200_000_000);
+        assert_eq!(get(&metrics, m::FAULTS_TOTAL).quality, Quality::Estimated);
+        assert_eq!(warnings.len(), 1);
     }
 
     #[test]

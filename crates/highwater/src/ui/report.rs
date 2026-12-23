@@ -82,8 +82,12 @@ impl Report<'_> {
             ("CPU", Unit::Cores, rate(samples.iter().map(|s| (s.t_ns, s.cpu_us as f64)).collect(), 1e-6)),
             ("RSS, tree", Unit::Bytes, slow().map(|s| (s.t_ns, s.rss as f64)).collect()),
             ("Threads", Unit::Count, samples.iter().map(|s| (s.t_ns, f64::from(s.tasks))).collect()),
-            ("Read", Unit::BytesPerSecond, rate(slow().map(|s| (s.t_ns, s.rchar as f64)).collect(), 1.0)),
-            ("Written", Unit::BytesPerSecond, rate(slow().map(|s| (s.t_ns, s.wchar as f64)).collect(), 1.0)),
+            ("Read", Unit::BytesPerSecond, rate(slow().filter_map(|s| Some((s.t_ns, s.rchar? as f64))).collect(), 1.0)),
+            (
+                "Written",
+                Unit::BytesPerSecond,
+                rate(slow().filter_map(|s| Some((s.t_ns, s.wchar? as f64))).collect(), 1.0),
+            ),
         ];
         for (name, unit, points) in series {
             let max = points.iter().map(|p| p.1).fold(0.0, f64::max);
@@ -257,7 +261,7 @@ mod tests {
             tasks: 3,
             has_slow: i % 5 == 0,
             rss: (i + 1) << 20,
-            rchar: i * 5000,
+            rchar: Some(i * 5000),
             ..Default::default()
         });
         RunRecord {
@@ -343,7 +347,7 @@ mod tests {
     #[test]
     fn ascii_mode_is_ascii() {
         let text = draw(Layout { width: 100, glyphs: ASCII, verbose: true });
-        let odd: String = text.chars().filter(|c| !c.is_ascii() && *c != 'µ').collect();
+        let odd: String = text.chars().filter(|c| !c.is_ascii()).collect();
         assert!(odd.is_empty(), "{odd}");
     }
 }

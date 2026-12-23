@@ -5,6 +5,7 @@ use crate::ui::report::{fit, paint, wrap};
 use crate::ui::{theme, units};
 
 #[cfg_attr(target_os = "linux", path = "doctor/linux.rs")]
+#[cfg_attr(target_os = "macos", path = "doctor/macos.rs")]
 #[cfg_attr(windows, path = "doctor/windows.rs")]
 mod system;
 

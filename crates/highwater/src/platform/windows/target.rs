@@ -7,7 +7,7 @@ use super::tree::{Watcher, lock};
 use super::{check, monotonic_ns};
 use crate::platform::{
     Context, Error, Event, Exit, FinalCounters, IoTotals, LaunchSpec, OrphanPolicy, SampleSource, Sources, Started,
-    Target, TreeSignal, Usage,
+    SyscallIo, Target, TreeSignal, Usage,
 };
 use std::io;
 use std::os::windows::io::AsRawHandle;
@@ -274,14 +274,18 @@ impl Target for JobTarget {
                 minflt: u64::from(basic.TotalPageFaultCount),
                 ..Usage::default()
             },
+            usage_partial: false,
             io: IoTotals {
-                rchar: io.ReadTransferCount,
-                wchar: io.WriteTransferCount,
-                syscr: io.ReadOperationCount,
-                syscw: io.WriteOperationCount,
+                syscalls: Some(SyscallIo {
+                    rchar: io.ReadTransferCount,
+                    wchar: io.WriteTransferCount,
+                    syscr: io.ReadOperationCount,
+                    syscw: io.WriteOperationCount,
+                }),
                 read_bytes: None,
                 write_bytes: None,
             },
+            storage_sampled: false,
             rss_floor: 0,
             maxrss_partial: !complete,
             orphans: left_over,

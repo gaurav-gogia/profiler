@@ -5,11 +5,19 @@ use std::process::Stdio;
 
 #[cfg(target_os = "linux")]
 pub mod linux;
+#[cfg(target_os = "macos")]
+pub mod macos;
 mod sources;
+#[cfg(unix)]
+mod unix;
 #[cfg(windows)]
 pub mod windows;
 #[cfg(target_os = "linux")]
 pub use linux::{
+    Timer, launch, monotonic_ns, online_cpus, process_cpu_ns, process_rss_peak, terminal_width, thread_cpu_ns,
+};
+#[cfg(target_os = "macos")]
+pub use macos::{
     Timer, launch, monotonic_ns, online_cpus, process_cpu_ns, process_rss_peak, terminal_width, thread_cpu_ns,
 };
 pub use sources::Sources;
@@ -39,6 +47,9 @@ pub enum BackendChoice {
     /// Walk /proc without a cgroup.
     #[cfg(target_os = "linux")]
     Proc,
+    /// Follow the process tree with libproc.
+    #[cfg(target_os = "macos")]
+    Libproc,
     /// Use a job object.
     #[cfg(windows)]
     Job,
@@ -143,8 +154,9 @@ pub struct Sample {
     pub rss: u64,
     /// Largest single process.
     pub rss_max: u64,
-    pub rchar: u64,
-    pub wchar: u64,
+    /// `None` if the system does not count bytes per system call.
+    pub rchar: Option<u64>,
+    pub wchar: Option<u64>,
 }
 
 pub trait SampleSource: Send {
@@ -167,11 +179,17 @@ pub struct Usage {
 }
 
 #[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
-pub struct IoTotals {
+pub struct SyscallIo {
     pub rchar: u64,
     pub wchar: u64,
     pub syscr: u64,
     pub syscw: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct IoTotals {
+    pub syscalls: Option<SyscallIo>,
+    /// Bytes that reached or left storage.
     pub read_bytes: Option<u64>,
     pub write_bytes: Option<u64>,
 }
@@ -190,7 +208,11 @@ pub struct FinalCounters {
     pub tasks_peak: Option<u64>,
     pub oom_kills: Option<u64>,
     pub usage: Usage,
+    /// `usage` is known to miss processes.
+    pub usage_partial: bool,
     pub io: IoTotals,
+    /// Storage bytes of descendants come from samples.
+    pub storage_sampled: bool,
     /// Lowest value `usage.maxrss` can report.
     pub rss_floor: u64,
     /// `usage.maxrss` does not cover every process.

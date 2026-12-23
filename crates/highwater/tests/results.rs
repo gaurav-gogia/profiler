@@ -117,6 +117,7 @@ fn storing_is_optional_and_checked_before_the_run() {
 }
 
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "needs bytes per system call")]
 fn exported_values_match_the_store() {
     let lab = Lab::new();
     lab.run(&["-l", "a"], &["io", "1234567", "0"]);
@@ -186,6 +187,7 @@ fn other_workbooks_are_refused() {
 }
 
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "needs bytes per system call")]
 fn compare_finds_a_real_difference_and_no_false_one() {
     let lab = Lab::new();
     for (label, bytes) in [("small", "1000000"), ("big", "3000000"), ("same", "1000000")] {

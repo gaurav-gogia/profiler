@@ -7,6 +7,7 @@ usage: hw-workloads <workload>
   mem <mib>                   allocate and touch memory
   spike <mib> <ms>            like mem, but hold it for <ms> in the middle of a 300 ms run
   io <write> <read>           write and read bytes in the last instant before exit
+  disk <mib> <file>           write a file and force it to storage
   tree <children> <grandchildren>  every process writes 100000 bytes and burns 20 ms
   orphans <n>                 n double-forked processes outlive the main one by about 100 ms
   daemons <n> <ms>            n orphans run for <ms>, the main process exits at once
@@ -49,6 +50,11 @@ pub fn main() {
             read_zero(number(read) as usize);
             write_null(number(write) as usize);
             exit_now(0);
+        }
+        ["disk", mib, path] => {
+            let mut file = std::fs::File::create(path).expect("the file can be created");
+            io::Write::write_all(&mut file, &touch(number(mib))).expect("the file can be written");
+            file.sync_all().expect("the file can be synced");
         }
         ["tree", children, grandchildren] => {
             let grandchildren = number(grandchildren);
@@ -113,8 +119,8 @@ pub fn main() {
             unsafe { libc::raise(number(n) as i32) };
         }
         ["fds"] => {
-            let mut fds: Vec<i32> = std::fs::read_dir("/proc/self/fd")
-                .expect("/proc is mounted")
+            let mut fds: Vec<i32> = std::fs::read_dir("/dev/fd")
+                .expect("/dev/fd exists on Linux and macOS")
                 .filter_map(|e| e.ok()?.file_name().to_str()?.parse().ok())
                 .collect();
             fds.sort();

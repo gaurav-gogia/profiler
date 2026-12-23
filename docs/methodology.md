@@ -133,6 +133,20 @@ Comparison with `profiler.py` at 50 ms, for metrics with the same definition, fr
 | Hold 100 MiB for 1.5 s | Peak RSS of the main process | 103.81 MiB | 103.82 MiB |
 | 19 ms program that writes 12,345,678 bytes | Written bytes | Crashed | 12,345,678 |
 
+## macOS: designed from the kernel source, not measured
+
+There are no measurements for macOS yet. The backend was written without a Mac, and has only been compiled. The design rests on [Apple's published kernel source](https://github.com/apple-oss-distributions/xnu), read on 2026-12-23:
+
+| Question | Finding in the source |
+|---|---|
+| Does `wait4` include descendants? | Yes, those that were reaped by their parent (`kern_exit.c`, `ruadd`) |
+| Who gets the usage of orphans? | launchd. There is no equivalent of a child subreaper, so it has to be sampled |
+| Can a zombie still be read? | Yes, `proc_pid_rusage` returns the saved usage (`proc_info.c`) |
+| Can other users' processes be read? | No, only by root (`proc_security_policy`) |
+| Are bytes per system call counted? | No such counter was found in `rusage_info`, only storage IO |
+
+`proc_pid_rusage` reports CPU time in ticks of the Mach clock, and `highwater` converts them. `crates/highwater/tests/macos.rs` checks the design against known workloads. CI runs it on Apple silicon and on Intel.
+
 ## Status of the accuracy goals
 
 | Goal | Status, on WSL2 and Windows 11 only |

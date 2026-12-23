@@ -41,8 +41,8 @@ impl SampleSource for JobSource {
         out.t_ns = monotonic_ns();
         out.has_slow = true;
         let account = self.job.accounting()?;
-        out.rchar = account.IoInfo.ReadTransferCount;
-        out.wchar = account.IoInfo.WriteTransferCount;
+        out.rchar = Some(account.IoInfo.ReadTransferCount);
+        out.wchar = Some(account.IoInfo.WriteTransferCount);
 
         let tree = lock(&self.tree);
         for m in tree.live.values().filter_map(|p| memory(p.raw())) {

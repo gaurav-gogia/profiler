@@ -159,8 +159,8 @@ impl CgroupSource {
         out.procs = count;
         out.rss = rss;
         out.rss_max = rss_max;
-        out.rchar = self.rchar.update(rchar);
-        out.wchar = self.wchar.update(wchar);
+        out.rchar = Some(self.rchar.update(rchar));
+        out.wchar = Some(self.wchar.update(wchar));
         Ok(())
     }
 }
@@ -248,8 +248,8 @@ impl SampleSource for ProcSource {
         }
         out.t_ns = monotonic_ns();
         out.cpu_us = self.cpu.update(ticks * self.us_per_tick);
-        out.rchar = self.rchar.update(rchar);
-        out.wchar = self.wchar.update(wchar);
+        out.rchar = Some(self.rchar.update(rchar));
+        out.wchar = Some(self.wchar.update(wchar));
         Ok(())
     }
 }

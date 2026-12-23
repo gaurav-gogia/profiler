@@ -3,6 +3,7 @@ use super::cgroup::{self, RunCgroup};
 use super::monotonic_ns;
 use super::procfs::{self, CgroupSource, ProcSource};
 use super::shim::{self, ShimSpec, ToMain, ToShim};
+use crate::platform::unix::{Signals, in_foreground, signals, take_byte};
 use crate::platform::{
     BackendChoice, Context, Error, Event, FinalCounters, LaunchSpec, OrphanPolicy, SampleSource, Sources, Started,
     Target, TreeSignal,
@@ -13,36 +14,8 @@ use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
 use rustix::process::{Pid, Resource, Signal, getrlimit, kill_process, setrlimit};
 use rustix::time::Timespec;
 use std::io;
-use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command};
-use std::sync::OnceLock;
-
-/// Signals that arrived at the profiler, one readable byte each.
-struct Signals {
-    interrupt: UnixStream,
-    terminate: UnixStream,
-}
-
-fn signals() -> io::Result<&'static Signals> {
-    static ONCE: OnceLock<Signals> = OnceLock::new();
-    if let Some(s) = ONCE.get() {
-        return Ok(s);
-    }
-    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
-    let (interrupt, int_w) = UnixStream::pair()?;
-    let (terminate, term_w) = UnixStream::pair()?;
-    signal_hook::low_level::pipe::register(SIGINT, int_w)?;
-    signal_hook::low_level::pipe::register(SIGHUP, term_w.try_clone()?)?;
-    signal_hook::low_level::pipe::register(SIGTERM, term_w)?;
-    interrupt.set_nonblocking(true)?;
-    terminate.set_nonblocking(true)?;
-    Ok(ONCE.get_or_init(|| Signals { interrupt, terminate }))
-}
-
-fn take_byte(mut s: &UnixStream) -> bool {
-    io::Read::read(&mut s, &mut [0u8; 1]).is_ok_and(|n| n > 0)
-}
 
 struct LinuxTarget {
     shim: Child,
@@ -120,14 +93,6 @@ fn raise_descriptor_limit() {
     let mut limit = getrlimit(Resource::Nofile);
     limit.current = limit.maximum;
     let _ = setrlimit(Resource::Nofile, limit); // on failure large trees lose some RSS and IO samples
-}
-
-/// Whether Ctrl-C in the terminal reaches our process group, and so the target too.
-fn in_foreground() -> bool {
-    std::fs::File::open("/dev/tty")
-        .ok()
-        .and_then(|tty| rustix::termios::tcgetpgrp(tty).ok())
-        .is_some_and(|g| g == rustix::process::getpgrp())
 }
 
 impl LinuxTarget {
@@ -281,7 +246,9 @@ impl Target for LinuxTarget {
             tasks_peak: value("pids.peak"),
             oom_kills: keyed("memory.events", "oom_kill"),
             usage,
+            usage_partial: false,
             io,
+            storage_sampled: false,
             rss_floor,
             maxrss_partial: false,
             orphans,

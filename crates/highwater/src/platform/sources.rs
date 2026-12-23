@@ -16,6 +16,8 @@ pub struct Sources {
     pub tasks: &'static str,
     pub procs: &'static str,
     pub io: &'static str,
+    /// Bytes that reached or left storage.
+    pub storage: &'static str,
     pub usage: &'static str,
     /// Peak memory of the profiler itself.
     pub own_peak: &'static str,
@@ -37,6 +39,7 @@ impl Sources {
         tasks: "pids.current",
         procs: "cgroup.procs",
         io: "/proc io",
+        storage: "/proc io",
         usage: "wait4 rusage",
         own_peak: "VmHWM",
         no_event_counter: "this kernel does not provide it",
@@ -65,8 +68,28 @@ impl Sources {
         tasks: "thread enumeration",
         procs: "job process list",
         io: "job IO counters",
+        storage: "",
         usage: "job accounting",
         own_peak: "peak working set",
         no_event_counter: "Windows does not provide it",
+    };
+
+    pub const LIBPROC: Sources = Sources {
+        cpu: None,
+        cpu_rate: "proc_pid_rusage, 100 ms windows",
+        mem_peak: "",
+        swap_peak: "",
+        oom: "",
+        no_tree_counter: "macOS does not provide it",
+        rss: "proc_pid_rusage",
+        process_peak: "ru_maxrss",
+        tasks_peak: "",
+        tasks: "proc_pidinfo",
+        procs: "proc_listchildpids",
+        io: "",
+        storage: "proc_pid_rusage",
+        usage: "wait4 rusage",
+        own_peak: "ru_maxrss",
+        no_event_counter: "macOS does not provide it",
     };
 }

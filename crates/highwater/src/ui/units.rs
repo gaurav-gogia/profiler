@@ -6,7 +6,7 @@ pub fn duration(ns: f64) -> String {
         _ if ns >= 60e9 => format!("{:.0} m {:04.1} s", (ns / 60e9).floor(), ns % 60e9 / 1e9),
         _ if ns >= 1e9 => format!("{:.3} s", ns / 1e9),
         _ if ns >= 1e6 => format!("{:.2} ms", ns / 1e6),
-        _ if ns >= 1e3 => format!("{:.1} µs", ns / 1e3),
+        _ if ns >= 1e3 => format!("{:.1} us", ns / 1e3),
         _ => format!("{ns:.0} ns"),
     }
 }
@@ -74,6 +74,7 @@ mod tests {
     fn formats() {
         assert_eq!(duration(12_418_000_000.0), "12.418 s");
         assert_eq!(duration(125e9), "2 m 05.0 s");
+        assert_eq!(duration(637_000.0), "637.0 us"); // must work with --ascii
         assert_eq!(bytes(1023.0), "1023 B");
         assert_eq!(bytes(1.5 * 1024.0 * 1024.0), "1.50 MiB");
         assert_eq!(count(1_234_567.0), "1,234,567");

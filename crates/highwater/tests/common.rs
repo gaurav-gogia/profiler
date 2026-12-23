@@ -1,4 +1,4 @@
-//! Shared by the integration tests. Binaries are found next to the test executable, so
+//! Shared by the integration tests. Binaries are found relative to the test executable, so
 //! tests also work when they were cross-compiled on another system.
 use serde_json::Value;
 use std::path::PathBuf;
@@ -6,9 +6,10 @@ use std::process::{Command, Output, Stdio};
 
 pub fn binary(name: &str) -> PathBuf {
     let test = std::env::current_exe().unwrap();
-    let path = test.parent().unwrap().parent().unwrap().join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-    assert!(path.exists(), "{} is missing; run cargo build --workspace first", path.display());
-    path
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    // Cargo versions differ in how deep below the binaries they put test executables.
+    let found = test.ancestors().skip(1).map(|dir| dir.join(&file)).find(|path| path.is_file());
+    found.unwrap_or_else(|| panic!("no {file} above {}; run cargo build --workspace first", test.display()))
 }
 
 pub struct Run {

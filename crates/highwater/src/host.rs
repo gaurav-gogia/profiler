@@ -35,6 +35,20 @@ pub fn detect() -> Host {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub fn detect() -> Host {
+    use crate::platform::macos::{system_number, system_text};
+    let version = system_text(c"kern.osproductversion").unwrap_or_default();
+    Host {
+        os: format!("macOS {version}").trim_end().into(),
+        kernel: system_text(c"kern.osrelease").unwrap_or_default(),
+        cpu_model: system_text(c"machdep.cpu.brand_string").unwrap_or_default(),
+        cpus: crate::platform::online_cpus(),
+        governor: None,
+        virtual_machine: system_number(c"kern.hv_vmm_present") == Some(1),
+    }
+}
+
 #[cfg(windows)]
 pub fn detect() -> Host {
     use crate::platform::windows::{power_plan, registry_text};

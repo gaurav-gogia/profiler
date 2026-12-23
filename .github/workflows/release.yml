@@ -14,6 +14,8 @@ jobs:
           # The oldest supported image gives the lowest glibc requirement.
           - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, exe: "" }
           - { os: windows-latest, target: x86_64-pc-windows-msvc, exe: .exe }
+          - { os: macos-latest, target: aarch64-apple-darwin, exe: "" }
+          - { os: macos-26-intel, target: x86_64-apple-darwin, exe: "" }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -32,7 +34,10 @@ jobs:
           cp "$bin" .
           name=highwater-$GITHUB_REF_NAME-${{ matrix.target }}.tar.gz
           tar czf "dist/$name" "highwater${{ matrix.exe }}" highwater.1 completions README.md assets docs
-          cd dist && sha256sum "$name" > "$name.sha256"
+          cd dist
+          # macOS may lack sha256sum, and Windows may lack shasum. The output is the same.
+          if command -v sha256sum; then sum=sha256sum; else sum="shasum -a 256"; fi
+          $sum "$name" > "$name.sha256"
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}

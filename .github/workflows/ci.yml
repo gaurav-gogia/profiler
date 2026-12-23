@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -44,10 +44,26 @@ jobs:
       - run: cargo test --workspace --locked --lib --test results
       - run: cargo test --workspace --locked --test windows -- --test-threads=1
 
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Apple silicon and Intel measure CPU time in different units.
+        os: [macos-latest, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo build --workspace --locked
+      - run: ./target/debug/highwater doctor
+      - run: cargo test --workspace --locked --lib --test results
+      - run: cargo test --workspace --locked --test macos -- --test-threads=1
+
   minimum-rust-version:
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

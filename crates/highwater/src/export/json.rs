@@ -68,8 +68,9 @@ struct JsonSample {
 struct JsonSlow {
     procs: u32,
     rss_bytes: u64,
-    rchar: u64,
-    wchar: u64,
+    /// Null if the system does not count bytes per system call.
+    rchar: Option<u64>,
+    wchar: Option<u64>,
 }
 
 fn sample(s: &Sample) -> JsonSample {

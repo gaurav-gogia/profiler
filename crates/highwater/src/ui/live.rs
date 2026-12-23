@@ -81,8 +81,8 @@ struct State {
     last: Option<Snapshot>,
     /// Time in ns, cores, resident bytes.
     history: Vec<(u64, f64, f64)>,
-    read_rate: f64,
-    write_rate: f64,
+    /// Bytes read and written per second.
+    io_rates: Option<(f64, f64)>,
 }
 
 impl State {
@@ -93,8 +93,8 @@ impl State {
             let seconds = (s.t_ns - l.t_ns) as f64 / 1e9;
             let rate = |now: u64, then: u64| now.saturating_sub(then) as f64 / seconds;
             self.history.push((s.t_ns, rate(s.cpu_us, l.cpu_us) / 1e6, s.rss as f64));
-            self.read_rate = rate(s.rchar, l.rchar);
-            self.write_rate = rate(s.wchar, l.wchar);
+            let io_rate = |now: Option<u64>, then: Option<u64>| Some(rate(now?, then?));
+            self.io_rates = io_rate(s.rchar, l.rchar).zip(io_rate(s.wchar, l.wchar));
         }
         self.last = Some(s);
     }
@@ -116,14 +116,10 @@ impl State {
         out.push(format!(" CPU  {:>12}  {}", units::value(cores, crate::metrics::Unit::Cores), chart(|h| h.1)));
         out.push(format!(" RSS  {:>12}  {}", units::bytes(rss), chart(|h| h.2)));
         let missed = if s.missed > 0 { format!(" {} {} missed ticks", g.dot, s.missed) } else { String::new() };
-        let detail = format!(
-            "{} threads {d} {} processes {d} read {}/s {d} written {}/s{missed}",
-            s.tasks,
-            s.procs,
-            units::bytes(self.read_rate),
-            units::bytes(self.write_rate),
-            d = g.dot,
-        );
+        let io = self.io_rates.map_or(String::new(), |(read, written)| {
+            format!(" {d} read {}/s {d} written {}/s", units::bytes(read), units::bytes(written), d = g.dot)
+        });
+        let detail = format!("{} threads {} {} processes{io}{missed}", s.tasks, g.dot, s.procs);
         out.push(format!(" {}", style(theme::DIM, fit(&detail, width.saturating_sub(2)))));
         out
     }
