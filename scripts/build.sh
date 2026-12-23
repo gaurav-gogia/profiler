@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Builds the release archives of highwater on a Linux or macOS machine.
+# Builds the release programs of highwater on a Linux or macOS machine.
 # Works with bash 3.2, the version that macOS ships.
 set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Builds the release archives of highwater for Linux, Windows and macOS.
+Builds the release programs of highwater for Linux, Windows and macOS.
 
 Usage: bash scripts/build.sh [--allow-dirty] [TARGET]...
 
@@ -19,7 +19,7 @@ Options:
   --allow-dirty   Build even if the working tree has uncommitted changes
   -h, --help      Show this help
 
-Writes one .tar.gz per target and a SHA256SUMS file to dist/v<version>.
+Writes one program per target and a SHA256SUMS file to dist/v<version>.
 Programs for other systems are cross-compiled with zig.
 Nothing is uploaded, tagged or committed.
 EOF
@@ -57,6 +57,16 @@ system_name() {
     esac
 }
 
+platform() {
+    case $1 in
+        x86_64-unknown-linux-gnu) echo linux_x64 ;;
+        x86_64-pc-windows-gnu) echo windows_x64 ;;
+        aarch64-apple-darwin) echo macos_arm64 ;;
+        x86_64-apple-darwin) echo macos_x64 ;;
+        *) return 1 ;;
+    esac
+}
+
 # Apple's own linker is used on a Mac. Linux always goes through zig, which can target an old glibc.
 needs_zig() {
     case $1 in
@@ -67,16 +77,6 @@ needs_zig() {
 
 sha256() {
     if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi
-}
-
-# The archive must not name the person who built it, or contain macOS metadata files.
-pack() {
-    local archive=$1 stage=$2
-    local names=("$3" highwater.1 completions README.md assets docs)
-    case $(tar --version) in
-        *'GNU tar'*) tar -C "$stage" --owner=0 --group=0 --numeric-owner -czf "$archive" "${names[@]}" ;;
-        *) tar -C "$stage" --no-mac-metadata --no-xattrs --uid 0 --gid 0 --uname '' --gname '' -czf "$archive" "${names[@]}" ;;
-    esac
 }
 
 # The oldest glibc that Rust supports, so that the program starts on old distributions too.
@@ -140,7 +140,7 @@ target_dir=$root/target
 dist=$root/dist/$version
 mkdir -p "$dist"
 # Leftovers of an earlier build must not end up in this release.
-rm -f "$dist"/highwater-v*.tar.gz "$dist/SHA256SUMS"
+rm -f "$dist"/highwater_*_{linux,windows,macos}_{x64,arm64}{,.exe} "$dist/SHA256SUMS"
 
 # Panic messages contain source paths, and those contain the user name on most machines.
 metadata=$(cargo metadata --format-version 1 --locked)
@@ -158,26 +158,8 @@ for target in "${targets[@]}"; do
     fi
 done
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-stage=$work/stage
-mkdir -p "$stage/completions"
-
-step 'Manual page and shell completions'
-cargo build --locked --package highwater --target-dir "$target_dir"
-"$target_dir/debug/highwater" man >"$stage/highwater.1"
-for shell in bash zsh fish powershell; do
-    "$target_dir/debug/highwater" completions "$shell" >"$stage/completions/$shell"
-done
-cp README.md "$stage/"
-cp -R assets docs "$stage/"
-find "$stage" -name .DS_Store -exec rm {} +
-# Files on a Windows drive in WSL appear executable to everyone.
-find "$stage" -type d -exec chmod 755 {} +
-find "$stage" -type f -exec chmod 644 {} +
-ok 'highwater.1, bash, zsh, fish, powershell'
-
 rows=''
+files=()
 not_run=false
 number=0
 for target in "${targets[@]}"; do
@@ -190,9 +172,9 @@ for target in "${targets[@]}"; do
     cargo "$build" --release --locked --package highwater --target-dir "$target_dir" --target "$build_target" \
         --config "target.$target.rustflags = [$path_flags]"
 
-    exe=highwater
-    case $target in *-windows-*) exe=highwater.exe ;; esac
-    program=$target_dir/$target/release/$exe
+    extension=''
+    case $target in *-windows-*) extension=.exe ;; esac
+    program=$target_dir/$target/release/highwater$extension
     if grep -qaF "/$(id -un)/" "$program"; then
         die "$program contains a path with your user name"
     fi
@@ -205,18 +187,17 @@ for target in "${targets[@]}"; do
         not_run=true
     fi
 
-    install -m 755 "$program" "$stage/$exe"
-    archive=highwater-$version-$target.tar.gz
-    pack "$dist/$archive" "$stage" "$exe"
-    rm "$stage/$exe"
-    ok "$archive"
+    file=highwater_${version#v}_$(platform "$target")$extension
+    install -m 755 "$program" "$dist/$file"
+    files+=("$file")
+    ok "$file"
 
-    hash=$(cd "$dist" && sha256 "$archive")
-    size=$(wc -c <"$dist/$archive")
+    hash=$(cd "$dist" && sha256 "$file")
+    size=$(wc -c <"$dist/$file")
     rows="$rows$(system_name "$target")|$size|$((SECONDS - started))|$check|${hash%% *}"$'\n'
 done
 # As an assignment, because bash 3.2 ignores a failed subshell.
-sums=$(cd "$dist" && sha256 highwater-v*.tar.gz)
+sums=$(cd "$dist" && sha256 "${files[@]}")
 printf '%s\n' "$sums" >"$dist/SHA256SUMS"
 
 step 'Summary'

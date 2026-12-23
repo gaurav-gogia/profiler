@@ -2,10 +2,10 @@
 
 <#
 .SYNOPSIS
-Builds the release archives of highwater for Linux, Windows and macOS on a Windows machine.
+Builds the release programs of highwater for Linux, Windows and macOS on a Windows machine.
 
 .DESCRIPTION
-Writes one .tar.gz per target and a SHA256SUMS file to dist\v<version>.
+Writes one program per target and a SHA256SUMS file to dist\v<version>.
 Linux and macOS are cross-compiled with zig. Nothing is uploaded, tagged or committed.
 
 .PARAMETER Target
@@ -44,10 +44,12 @@ $systemNames = @{
     'aarch64-apple-darwin'     = 'macOS Apple silicon'
     'x86_64-apple-darwin'      = 'macOS Intel'
 }
-# Git may check these out with Windows line endings, which do not belong in the other archives.
-$textTypes = '.md', '.svg'
-$modeProgram = [System.IO.UnixFileMode]'UserRead, UserWrite, UserExecute, GroupRead, GroupExecute, OtherRead, OtherExecute'
-$modeFile = [System.IO.UnixFileMode]'UserRead, UserWrite, GroupRead, OtherRead'
+$platforms = @{
+    'x86_64-unknown-linux-gnu' = 'linux_x64'
+    'x86_64-pc-windows-msvc'   = 'windows_x64'
+    'aarch64-apple-darwin'     = 'macos_arm64'
+    'x86_64-apple-darwin'      = 'macos_x64'
+}
 
 function Write-Step([string]$Text) { Write-Host "`n`u{25B6} $Text" -ForegroundColor Cyan }
 function Write-Done([string]$Text) { Write-Host "  `u{2714} $Text" -ForegroundColor Green }
@@ -92,46 +94,6 @@ function Assert-NoUserName([string]$Program) {
     if ($content -match "(?i)[\\/]$user[\\/]") { throw "$Program contains a path with your user name" }
 }
 
-# tar.exe on Windows would drop the permission to execute the Linux and macOS programs.
-function Add-TarFile([System.Formats.Tar.TarWriter]$Tar, [string]$Path, [string]$Name, [System.IO.UnixFileMode]$Mode) {
-    $entry = [System.Formats.Tar.UstarTarEntry]::new([System.Formats.Tar.TarEntryType]::RegularFile, $Name)
-    $entry.Mode = $Mode
-    if ([System.IO.Path]::GetExtension($Path) -in $textTypes) {
-        $text = [System.IO.File]::ReadAllText($Path).Replace("`r`n", "`n")
-        $entry.DataStream = [System.IO.MemoryStream]::new([System.Text.UTF8Encoding]::new($false).GetBytes($text))
-    }
-    else {
-        $entry.DataStream = [System.IO.File]::OpenRead($Path)
-    }
-    try { $Tar.WriteEntry($entry) } finally { $entry.DataStream.Dispose() }
-}
-
-function New-Archive([string]$Archive, [string]$Program, [string]$DocsRoot, [string]$Root) {
-    $file = [System.IO.File]::Create($Archive)
-    $gzip = [System.IO.Compression.GZipStream]::new($file, [System.IO.Compression.CompressionLevel]::SmallestSize)
-    $tar = [System.Formats.Tar.TarWriter]::new($gzip)
-    try {
-        Add-TarFile $tar $Program (Split-Path -Leaf $Program) $modeProgram
-        Add-TarFile $tar (Join-Path $Root 'README.md') 'README.md' $modeFile
-        $folders = @(
-            @{ Base = $DocsRoot; Path = $DocsRoot }
-            @{ Base = $Root; Path = Join-Path $Root 'assets' }
-            @{ Base = $Root; Path = Join-Path $Root 'docs' }
-        )
-        foreach ($folder in $folders) {
-            foreach ($item in Get-ChildItem -LiteralPath $folder.Path -File -Recurse | Sort-Object FullName) {
-                $name = [System.IO.Path]::GetRelativePath($folder.Base, $item.FullName).Replace('\', '/')
-                Add-TarFile $tar $item.FullName $name $modeFile
-            }
-        }
-    }
-    finally {
-        $tar.Dispose()
-        $gzip.Dispose()
-        $file.Dispose()
-    }
-}
-
 function Invoke-Release {
     if (-not $IsWindows) { throw 'this script is for Windows; run scripts/build.sh on Linux and macOS' }
     $targets = @($Target | Select-Object -Unique)
@@ -155,7 +117,7 @@ function Invoke-Release {
     New-Item -ItemType Directory -Force $dist | Out-Null
     # Leftovers of an earlier build must not end up in this release.
     Get-ChildItem -LiteralPath $dist -File |
-    Where-Object { $_.Name -like 'highwater-v*.tar.gz' -or $_.Name -eq 'SHA256SUMS' } |
+    Where-Object { $_.Name -match '^highwater_.+_(linux|windows|macos)_(x64|arm64)(\.exe)?$' -or $_.Name -eq 'SHA256SUMS' } |
     Remove-Item
 
     $pathFlags = (Get-PathFlags $root | ForEach-Object { "'$_'" }) -join ', '
@@ -165,56 +127,41 @@ function Invoke-Release {
         rustup target add $name
     }
 
-    Write-Step 'Manual page and shell completions'
-    cargo build --locked --package highwater --target-dir $targetDir
-    $builder = Join-Path $targetDir 'debug\highwater.exe'
-    $docsRoot = Join-Path ([System.IO.Path]::GetTempPath()) "highwater-release-$PID"
-    New-Item -ItemType Directory (Join-Path $docsRoot 'completions') | Out-Null
-    try {
-        & $builder man > (Join-Path $docsRoot 'highwater.1')
-        foreach ($shell in 'bash', 'zsh', 'fish', 'powershell') {
-            & $builder completions $shell > (Join-Path $docsRoot 'completions' $shell)
-        }
-        Write-Done 'highwater.1, bash, zsh, fish, powershell'
+    $results = @(foreach ($name in $targets) {
+            Write-Step "[$([array]::IndexOf($targets, $name) + 1)/$($targets.Count)] $($systemNames[$name])  $name"
+            $watch = [System.Diagnostics.Stopwatch]::StartNew()
+            $common = '--release', '--locked', '--package', 'highwater', '--target-dir', $targetDir,
+            '--config', "target.$name.rustflags = [$pathFlags]"
+            # Out-Host keeps the output of cargo out of the results.
+            if ($name -eq $windowsTarget) {
+                cargo build @common --target $name | Out-Host
+            }
+            else {
+                $zigTarget = $name -like '*-linux-gnu' ? "$name.$glibc" : $name
+                cargo zigbuild @common --target $zigTarget | Out-Host
+            }
 
-        $results = @(foreach ($name in $targets) {
-                Write-Step "[$([array]::IndexOf($targets, $name) + 1)/$($targets.Count)] $($systemNames[$name])  $name"
-                $watch = [System.Diagnostics.Stopwatch]::StartNew()
-                $common = '--release', '--locked', '--package', 'highwater', '--target-dir', $targetDir,
-                '--config', "target.$name.rustflags = [$pathFlags]"
-                # Out-Host keeps the output of cargo out of the results.
-                if ($name -eq $windowsTarget) {
-                    cargo build @common --target $name | Out-Host
-                }
-                else {
-                    $zigTarget = $name -like '*-linux-gnu' ? "$name.$glibc" : $name
-                    cargo zigbuild @common --target $zigTarget | Out-Host
-                }
-
-                $program = Join-Path $targetDir $name 'release' ($name -eq $windowsTarget ? 'highwater.exe' : 'highwater')
-                Assert-NoUserName $program
-                $check = 'not run'
-                if ($name -eq $windowsTarget) {
-                    $reported = & $program --version
-                    if ($reported -ne "highwater $($version.Substring(1))") { throw "unexpected version: $reported" }
-                    $check = 'starts'
-                }
-                $archive = Join-Path $dist "highwater-$version-$name.tar.gz"
-                New-Archive $archive $program $docsRoot $root
-                Write-Done "$(Split-Path -Leaf $archive)"
-                [pscustomobject]@{
-                    System = $systemNames[$name]
-                    File   = Split-Path -Leaf $archive
-                    Size   = (Get-Item -LiteralPath $archive).Length
-                    Hash   = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-                    Check  = $check
-                    Time   = $watch.Elapsed
-                }
-            })
-    }
-    finally {
-        Remove-Item -LiteralPath $docsRoot -Recurse
-    }
+            $extension = $name -eq $windowsTarget ? '.exe' : ''
+            $program = Join-Path $targetDir $name 'release' "highwater$extension"
+            Assert-NoUserName $program
+            $check = 'not run'
+            if ($name -eq $windowsTarget) {
+                $reported = & $program --version
+                if ($reported -ne "highwater $($version.Substring(1))") { throw "unexpected version: $reported" }
+                $check = 'starts'
+            }
+            $file = Join-Path $dist "highwater_$($version.Substring(1))_$($platforms[$name])$extension"
+            Copy-Item -LiteralPath $program -Destination $file
+            Write-Done (Split-Path -Leaf $file)
+            [pscustomobject]@{
+                System = $systemNames[$name]
+                File   = Split-Path -Leaf $file
+                Size   = (Get-Item -LiteralPath $file).Length
+                Hash   = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+                Check  = $check
+                Time   = $watch.Elapsed
+            }
+        })
 
     # The format that sha256sum -c reads: line feeds only, no byte order mark.
     $sums = ($results | Sort-Object File | ForEach-Object { "$($_.Hash)  $($_.File)`n" }) -join ''

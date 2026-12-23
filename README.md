@@ -237,20 +237,21 @@ checks.
 | [crates/highwater](crates/highwater)       | The profiler                                         |
 | [crates/hw-workloads](crates/hw-workloads) | Programs with known usage for the accuracy tests     |
 | [prototypes](prototypes)                   | Experiments behind the design. Not part of the build |
-| [scripts](scripts)                         | Build the release archives                           |
+| [scripts](scripts)                         | Build the release programs                           |
 | [docs](docs)                               | Documentation                                        |
 
-### Release archives
+### Release programs
 
-These scripts build the archives for Linux, Windows and macOS on one machine and
-write them to `dist/v<version>`, together with a `SHA256SUMS` file:
+These scripts build the programs for Linux, Windows and macOS on one machine and
+write them to `dist/v<version>`, together with a `SHA256SUMS` file. The names have
+the form `highwater_<version>_<os>_<arch>[.exe]`:
 
 ```sh
 pwsh scripts/build.ps1     # on Windows, needs PowerShell 7.4
 bash scripts/build.sh      # on Linux or macOS
 ```
 
-Building the Linux archive, or for any system other than your own, needs
+Building the Linux program, or for any system other than your own, needs
 [zig](https://ziglang.org/download/) and
 `cargo install --locked cargo-zigbuild`. Only the program for the system you
 build on can be started as a check. The summary at the end marks the others as
