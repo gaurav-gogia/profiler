@@ -158,6 +158,8 @@ The backend was written without a Mac. Its only tests run on the virtual Macs of
 | Profiler CPU below 1 % of one core at 10 ms | Met for one process on WSL2: 0.4 % over 1.3 s, 0.96 % over 3 s in an earlier test. Exceeded on short runs and trees, for example 2.06 % for 29 processes over 0.13 s, and 2.1 % for 16 processes over 0.19 s on Windows |
 | Runtime inflation below 1 % | Unresolved, needs a quiet native Linux machine |
 
+All 85 Linux tests also passed on 2026-12-24 in two Hyper-V virtual machines outside WSL2: Ubuntu 24.04 with kernel 7.0 and Fedora 40 with kernel 6.14. Physical Linux machines are still untested.
+
 ## Choosing an interval
 
 - **The interval matters only for `sampled` values.** Totals, `exact` peaks and the wall time do not depend on it.

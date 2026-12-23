@@ -17,6 +17,3 @@ undocumented_unsafe_blocks = "deny"
 # The accuracy tests and the statistics tests are too slow without any optimization.
 [profile.dev]
 opt-level = 1
-
-[profile.release]
-debug = "line-tables-only"

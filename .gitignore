@@ -1,4 +1,5 @@
 /target
 /prototypes/target
+/dist
 highwater.db
 highwater.db-*
