@@ -1,0 +1,22 @@
+[workspace]
+resolver = "3"
+members = ["crates/highwater", "crates/hw-workloads"]
+exclude = ["prototypes"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
+# The accuracy tests and the statistics tests are too slow without any optimization.
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+debug = "line-tables-only"

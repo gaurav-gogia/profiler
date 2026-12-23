@@ -1,0 +1,9 @@
+# Configuration comes from command line options only.
+disallowed-methods = [
+    { path = "std::env::var", reason = "use a command line option" },
+    { path = "std::env::var_os", reason = "use a command line option" },
+    { path = "std::env::vars", reason = "use a command line option" },
+    { path = "std::env::vars_os", reason = "use a command line option" },
+    { path = "std::env::set_var", reason = "pass an argument instead" },
+    { path = "std::env::remove_var", reason = "pass an argument instead" },
+]

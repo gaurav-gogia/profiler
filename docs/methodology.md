@@ -1,0 +1,166 @@
+# Methodology
+
+This document records how `highwater` measures and which experiments support each design choice.
+Numbers below come from one machine: WSL2, kernel 6.18.58, 6 virtual CPUs, 2026-12-23, unless a section says otherwise. They are not results for native Linux.
+The Linux experiments live in `prototypes/` as subcommands `e1` to `e5`.
+
+## Phase 1 findings
+
+### E1: cgroup accounting is accurate
+
+| Workload | Ground truth | `cpu.stat` | Summed `wait4` rusage |
+|---|---|---|---|
+| 1 thread, 2.0 s | 2,000,000 µs | +0.081 % | +0.066 % |
+| 4 threads, 0.5 s each | 2,000,000 µs | +0.261 % | +0.229 % |
+
+- Part of each difference is real: process start-up and exit also use CPU, and the ground truth excludes them.
+- `memory.peak` was 205,532 KiB after touching 204,800 KiB.
+- Re-executing through `systemd-run --user --scope -p Delegate=yes` works from a shell that sits in a root-owned cgroup.
+- `cpu.stat` is available without enabling the `cpu` controller.
+
+### E2: exit accounting is exact, with one exception
+
+| Case | Written bytes counted | Error |
+|---|---|---|
+| IO immediately before exit | 1,234,567 | 0 |
+| 3 children and 6 grandchildren | 900,000 | 0 |
+| 2 orphans that outlive the main process | 200,000 | 0 |
+| Target ignores `SIGCHLD` | 0 of 200,000 | **all child IO lost** |
+
+- When a process ignores `SIGCHLD`, the kernel reaps its children without adding their usage to the parent. IO, page faults, context switches and rusage CPU of those children are lost.
+- `cpu.stat` is not affected: it reported 102,225 µs while rusage reported 1,609 µs.
+- **Consequence:** `highwater` compares `cpu.stat` with rusage after every run. If rusage is clearly lower, rusage-based and IO totals are reported as lower bounds (`estimated`) with a warning, not as `exact`.
+- The dynamic loader reads about 6 KiB before `main`. That is real target IO and is included in `io.rchar`.
+- `ru_maxrss` has a floor of about 2 MiB, set by the shim. Smaller targets are reported at the floor.
+
+### E3: timer behaviour
+
+Lateness against absolute `timerfd` deadlines, with 1 ns timer slack:
+
+| Interval | Idle p50 / p99 | Idle missed | All CPUs busy p99 | Busy missed |
+|---|---|---|---|---|
+| 1 ms | 41 / 67 µs | 0 of 3000 | 918 µs | 845 of 3000 |
+| 5 ms | 78 / 154 µs | 0 of 600 | 4,856 µs | 106 of 600 |
+| 10 ms | 167 / 285 µs | 0 of 300 | 9,657 µs | 4 of 300 |
+
+- 1 ms works on an idle machine. It is not reliable when the target uses every CPU.
+- The default stays at 10 ms. Late and missed ticks are always reported, and rates use real elapsed time.
+- Timer slack made no consistent difference.
+
+### E4: cost of one sample
+
+| Tier | 1 process | 10 processes | 100 processes |
+|---|---|---|---|
+| Fast: three cgroup files | 4.1 µs | 3.3 µs | 3.6 µs |
+| Slow: reopen `/proc` files | 34 µs | 147 µs | 2,603 µs |
+| Slow: cached file descriptors | 2.8 µs | 36 µs | 396 µs |
+
+These are medians in a tight loop with warm caches.
+
+- **Consequence:** the slow tier caches file descriptors and adapts its cadence to its measured cost.
+
+### E5: effect on the target is not resolved
+
+40 interleaved repetitions of a fixed workload of roughly 100 to 300 ms:
+
+| Workload | Full profiling vs unprofiled, median ratio | 95 % confidence interval |
+|---|---|---|
+| CPU only | 1.025 | 0.992 to 1.061 |
+| Page faults only | 0.992 | 0.877 to 1.030 |
+
+- No effect was detected, but the intervals are far wider than 1 %. Unprofiled runs alone had a standard deviation of about 40 % of their median.
+- **The goal of less than 1 % runtime inflation is therefore neither confirmed nor refuted.** It needs a quiet native Linux machine.
+- Sampler CPU at 10 ms was 0.76 to 0.81 % of one core with the fast tier only, and 1.09 to 1.19 % when the slow tier reopened files every fifth tick. The second figure misses the 1 % goal, which is why descriptors are cached.
+- A tick costs about 76 µs in real use against 4 µs in a tight loop. Waking up with cold caches dominates, not the reads.
+
+## Phase 2 findings
+
+- **CPU rates use windows of at least 100 ms.** `cpu.stat` advances for a running thread only on scheduler ticks. One fully busy thread read as 0.74 to 1.17 cores over 10 ms windows, and 0.97 to 1.02 over 100 ms windows. Shorter windows would report peaks that never happened.
+- **The profiler moves itself into a systemd scope** with a D-Bus call through `busctl` instead of re-executing itself through `systemd-run`. A failure then falls back to `/proc` mode with a warning.
+- **The integration tests check these against known workloads in both backends:** CPU time, IO bytes, process trees, orphans, short-lived processes, memory spikes, exit codes, signals and timeouts.
+- **The target sees the same** descriptors, descriptor limit, environment, ignored signals and output as without profiling.
+
+Cross-check against GNU `time`, which reports CPU time in 10 ms steps, from separate runs:
+
+| Workload | CPU, highwater | CPU, GNU time | Largest RSS, highwater | Largest RSS, GNU time |
+|---|---|---|---|---|
+| 2 threads, 500 ms each | 1.004 s | 0.990 s | 1.9 MiB | 1.9 MiB |
+| Touch 150 MiB | 0.105 s | 0.090 s | 151.7 MiB | 151.7 MiB |
+| 13 processes | 0.265 s | 0.250 s | 1.9 MiB | 2.0 MiB |
+| 100 short-lived processes | 0.026 s | 0.010 s | 1.9 MiB | 2.0 MiB |
+
+## Phase 4 findings
+
+- **The budget of the slow tier counts CPU time, not elapsed time.** With elapsed time, waiting for a busy CPU looked like cost, so a saturated machine got one RSS sample per second. One run of a tree of about 180 processes then reported a peak of 46 MiB, while others reported about 130 MiB. After the change, three runs reported 109 to 141 MiB.
+- Fewer than 5 RSS samples in a run longer than 0.5 s now cause a warning.
+
+**The live view has no measurable effect on the program.** 30 pairs of runs in random order on WSL2, each a fixed amount of single-threaded work, with the median of the paired ratios (on / off) and its 95 % bootstrap interval:
+
+| Measure | Live view on | Off | Ratio | Interval |
+|---|---|---|---|---|
+| Wall time | 1,291.9 ms | 1,289.2 ms | 0.997 | 0.976 to 1.005 |
+| CPU time of the program | 1,320.3 ms | 1,315.5 ms | 0.999 | 0.976 to 1.006 |
+| CPU time of the profiler | 5.9 ms | 5.0 ms | 1.160 | 1.080 to 1.201 |
+
+This compares two profiled runs. It says nothing about the cost of profiling itself, which is still open.
+
+## Phase 5 findings: Windows
+
+Measured on Windows 11 build 26300 with 16 logical CPUs, while other programs were running. The experiments are in `prototypes/src/bin/win.rs`.
+
+| Question | Result |
+|---|---|
+| How fine is the CPU time of a job object? | Steps of exactly 15.625 ms. Too coarse for short runs and for rates |
+| Can cycle counters be used as CPU time? | Yes, if the time stamp counter runs at a constant rate. A thread that was busy for 300 ms read 0.46 to 0.56 % below wall time; the coarse clock read -1.0 to +4.2 % |
+| Do counters survive the exit of a process? | Yes, through an open handle: CPU time, peak working set and IO |
+| Are job IO totals exact? | Yes: 4,000,000 of 4,000,000 bytes, a child included |
+| Can every process be opened in time? | 201 of 201 processes that exited at once were opened from job messages |
+| What does counting threads cost? | 5.9 ms for the whole machine, but about 3 µs per thread for the processes of the job |
+| How good is the high-resolution timer? | Late by 0.29 ms (median) and 0.57 to 0.71 ms (p99) at 1 to 10 ms |
+
+Consequences:
+
+- **CPU time comes from the cycle counters of every process.** Job accounting is the fallback, labelled `estimated`, if a process could not be opened or the counter rate is not constant.
+- **The target starts suspended and joins the job before it runs any code.** The plan proposed to create it inside the job instead. That would have meant replacing the program lookup and argument quoting of the Rust standard library.
+- **One sample costs about 50 µs for a single process,** against 25.8 ms with `psutil`.
+- An empty process costs 8.7 ms of CPU time on this machine. It is part of every total.
+
+Comparison with `profiler.py` at 50 ms, for metrics with the same definition, from separate runs:
+
+| Workload | Metric | profiler.py | highwater |
+|---|---|---|---|
+| Hold 100 MiB for 1.5 s | Execution time | 1.837 s | 1.830 s |
+| Hold 100 MiB for 1.5 s | Peak RSS of the main process | 103.81 MiB | 103.82 MiB |
+| 19 ms program that writes 12,345,678 bytes | Written bytes | Crashed | 12,345,678 |
+
+## macOS: designed from the kernel source, tested only in CI
+
+The backend was written without a Mac. Its only tests run on the virtual Macs of GitHub Actions, and there are no measurements of its overhead. The design rests on [Apple's published kernel source](https://github.com/apple-oss-distributions/xnu), read on 2026-12-23:
+
+| Question | Finding in the source |
+|---|---|
+| Does `wait4` include descendants? | Yes, those that were reaped by their parent. When a parent exits, the kernel first reaps the zombies it left behind, so these count too (`kern_exit.c`, `ruadd`) |
+| Who gets the usage of orphans? | launchd. There is no equivalent of a child subreaper, so it has to be sampled |
+| Can an orphan still be recognized? | Yes. `p_puniqueid` and `p_orig_ppidversion` name its original parent after launchd has adopted it (`kern_proc.c`, `kern_fork.c`). `highwater` must have seen that parent, so it looks for new processes at every fork and not only at every sample |
+| What if a parent ignores `SIGCHLD`? | `wait4` leaves its children out, `proc_pid_rusage` counts them twice (`kern_exit.c`, `update_rusage_info_child`). The total is therefore `wait4` plus half of the difference, and `estimated`. Runs on GitHub Actions show the same: about 2 ms and 204 ms for children that used 100 ms |
+| Can a zombie still be read? | Yes, `proc_pid_rusage` returns the saved usage (`proc_info.c`) |
+| Can other users' processes be read? | No, only by root (`proc_security_policy`) |
+| Are bytes per system call counted? | No such counter was found in `rusage_info`, only storage IO |
+
+`proc_pid_rusage` reports CPU time in ticks of the Mach clock, and `highwater` converts them. `crates/highwater/tests/macos.rs` checks the design against known workloads. CI runs it on Apple silicon and on Intel.
+
+## Status of the accuracy goals
+
+| Goal | Status, on WSL2 and Windows 11 only |
+|---|---|
+| CPU time error within 1 % for workloads of at least 1 s | Met |
+| Zero-byte error for `rchar` and `wchar` | Met. If the target ignores `SIGCHLD`, the loss is detected and reported |
+| Profiler CPU below 1 % of one core at 10 ms | Met for one process on WSL2: 0.4 % over 1.3 s, 0.96 % over 3 s in an earlier test. Exceeded on short runs and trees, for example 2.06 % for 29 processes over 0.13 s, and 2.1 % for 16 processes over 0.19 s on Windows |
+| Runtime inflation below 1 % | Unresolved, needs a quiet native Linux machine |
+
+## Choosing an interval
+
+- **The interval matters only for `sampled` values.** Totals, `exact` peaks and the wall time do not depend on it.
+- **Shorter is not always better.** It finds shorter peaks, but the profiler then disturbs the program more.
+- The default of 10 ms suits most programs. Use 100 ms or more for runs of many minutes.
+- `highwater calibrate -- <program>` automates the protocol that `sampling_rate.md` describes: it runs the program at intervals from 250 ms to 2 ms in rotating order, rejects those that clearly slow it down, and recommends the longest one whose peaks agree with the finest.

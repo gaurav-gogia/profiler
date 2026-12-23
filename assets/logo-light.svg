@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="548" height="128" viewBox="0 0 548 128" role="img" aria-label="highwater">
+    <title>highwater</title>
+    <defs>
+      <linearGradient id="lsky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#12324a"/><stop offset="1" stop-color="#0a1c2b"/></linearGradient>
+      <linearGradient id="lsea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4fd8eb"/><stop offset="1" stop-color="#1273b8"/></linearGradient>
+      <clipPath id="lbox"><rect width="128" height="128" rx="28"/></clipPath>
+    </defs>
+    <g clip-path="url(#lbox)">
+      <rect width="128" height="128" fill="url(#lsky)"/>
+      <path d="M0 96C14 96 18 82 30 82C42 82 42 40 60 40C78 40 78 88 94 88C108 88 112 76 128 76V128H0Z" fill="url(#lsea)"/>
+      <path d="M0 110C16 110 20 100 36 100C54 100 58 112 76 112C96 112 104 100 128 100V128H0Z" fill="#0b4f86" fill-opacity=".55"/>
+      <path d="M18 37H110" stroke="#ffb547" stroke-width="7" stroke-linecap="round"/>
+    </g>
+    <g transform="translate(160 13)"><g fill="none" stroke="#0f2a3f" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"><path transform="translate(0 0)" d="M0 14V72M0 52C0 41 7 34 16 34C25 34 31 40 31 51V72"/><path transform="translate(47 0)" d="M0 34V72"/><path transform="translate(47 0)" d="M0 18V18.01"/><path transform="translate(63 0)" d="M34 53A17 19 0 1 1 0 53A17 19 0 1 1 34 53Z"/><path transform="translate(63 0)" d="M34 34V76C34 87 27 92 17 92C10 92 5 90 2 86"/><path transform="translate(113 0)" d="M0 14V72M0 52C0 41 7 34 16 34C25 34 31 40 31 51V72"/><path transform="translate(160 0)" d="M0 34L13 72L26 38L39 72L52 34"/><path transform="translate(228 0)" d="M34 53A17 19 0 1 1 0 53A17 19 0 1 1 34 53Z"/><path transform="translate(228 0)" d="M34 34V72"/><path transform="translate(278 0)" d="M8 20V60C8 68 12 72 19 72H22"/><path transform="translate(278 0)" d="M0 34H21"/><path transform="translate(314 0)" d="M1 53H34C34 41 27 34 17 34C7 34 0 42 0 53C0 64 7 72 18 72C25 72 30 69 33 64"/><path transform="translate(362 0)" d="M0 34V72M0 52C0 41 7 34 18 34"/></g></g>
+</svg>

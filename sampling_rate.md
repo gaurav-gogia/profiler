@@ -36,8 +36,10 @@ For this type of Python userspace monitor:
 - CPU measurements are interval-based estimates (not truly instantaneous).
 - Memory/thread metrics are snapshots and can miss short spikes if interval is
   too large.
-- Read/write byte counters are cumulative, so final totals are robust even with
-  slower sampling (you mainly lose short-window rate detail).
+- Read/write byte counters are cumulative, so sampling loses mostly rate detail.
+  The final totals are still too low: IO after the last sample and IO of child
+  processes is missing. `highwater` reads the totals at exit instead (see
+  `docs/methodology.md`).
 
 ## Practical sweet spot (recommended default)
 
