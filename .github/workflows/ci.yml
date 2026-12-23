@@ -1,0 +1,62 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal -c clippy -c rustfmt && rustup default stable
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      # The cgroup backend asks the systemd instance of the user for a cgroup.
+      - name: Start a systemd user session
+        run: sudo loginctl enable-linger "$(id -un)"
+      - run: cargo build --workspace --locked
+      - run: ./target/debug/highwater doctor
+      - run: cargo test --workspace --locked --lib --test behavior --test results
+      # One at a time: these compare CPU time and peaks with known usage.
+      - run: cargo test --workspace --locked --test accuracy -- --test-threads=1
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo build --workspace --locked
+      - run: .\target\debug\highwater.exe doctor
+      - run: cargo test --workspace --locked --lib --test results
+      - run: cargo test --workspace --locked --test windows -- --test-threads=1
+
+  minimum-rust-version:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      # Same version as rust-version in Cargo.toml.
+      - run: rustup toolchain install 1.89 --profile minimal
+      - run: cargo +1.89 check --workspace --locked
+
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: EmbarkStudios/cargo-deny-action@v2
