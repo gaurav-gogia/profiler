@@ -48,6 +48,12 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
     lines
 }
 
+/// Labels both ends of a chart that is `width` characters wide, or gives the range if they would touch.
+fn time_axis(end: &str, width: usize) -> String {
+    let room = width.saturating_sub(1);
+    if end.chars().count() < room { format!("0{end:>room$}") } else { format!("0 to {end}") }
+}
+
 pub fn exit_text(exit: Exit) -> String {
     match exit {
         // Windows reports crashes as codes such as 0xC0000005, which are known in this form.
@@ -97,7 +103,7 @@ impl Report<'_> {
             }
             let end = units::duration(points[points.len() - 1].0 as f64);
             let drawn = rows.first().map_or(0, |r| r.chars().count());
-            writeln!(w, " {:>13} {}\n", "", paint(theme::DIM, format!("0{end:>w$}", w = drawn.saturating_sub(1))))?;
+            writeln!(w, " {:>13} {}\n", "", paint(theme::DIM, time_axis(&end, drawn)))?;
         }
         Ok(())
     }
@@ -304,6 +310,25 @@ mod tests {
                     assert!(line.chars().count() <= width, "{width}: {} {line:?}", line.chars().count());
                 }
             }
+        }
+    }
+
+    #[test]
+    fn time_axis_labels_stay_apart() {
+        for samples in 2..=30 {
+            let mut run = run();
+            run.samples.truncate(samples);
+            let mut out = Vec::new();
+            Report(&run).write_with_charts(&mut out, Layout { width: 50, glyphs: UNICODE, verbose: false }).unwrap();
+            let text = anstream::adapter::strip_bytes(&out).to_string();
+            let end = units::duration(run.samples[samples - 1].t_ns as f64);
+            let axes: Vec<_> =
+                text.lines().map(str::trim).filter(|l| l.starts_with('0') && l.ends_with(&end)).collect();
+            assert!(!axes.is_empty(), "{samples} samples\n{text}");
+            for axis in axes {
+                assert!(axis.starts_with("0 "), "{samples} samples: {axis:?}");
+            }
+            assert!(text.lines().all(|l| l.chars().count() <= 50), "{samples} samples\n{text}");
         }
     }
 
