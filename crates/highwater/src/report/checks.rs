@@ -6,7 +6,7 @@ use crate::record::{MarkKind, RunRecord};
 use crate::stats::across::summarize;
 use crate::stats::compare::SIGNIFICANCE;
 use crate::stats::trend::mann_kendall;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Fewer runs give intervals that miss the true median too often.
 const ENOUGH_RUNS: usize = 5;
@@ -70,6 +70,12 @@ pub fn of_group(runs: &[&RunRecord], watched: &[&Def]) -> Vec<String> {
         if n > 0 {
             out.push(format!("{what}: {n}"));
         }
+    }
+    // A choice among the results of a series can turn any of them into a finding.
+    let deleted: BTreeMap<_, _> = runs.iter().map(|r| (r.group, r.deleted_in_group)).collect();
+    let deleted: u64 = deleted.values().sum();
+    if deleted > 0 {
+        out.push(format!("runs of the same series that were deleted from the store: {deleted}"));
     }
     out
 }
@@ -160,6 +166,11 @@ mod tests {
         assert!(found.contains("unusual wall time, kept in the statistics: #4"), "{found}");
         assert!(found.contains("the program failed: 1") && found.contains("interrupted or timed out: 1"), "{found}");
         assert!(text(&odd[..3]).contains("fewer than 5 runs"));
+        let mut thinned = runs()[..8].to_vec();
+        for (i, r) in thinned.iter_mut().enumerate() {
+            (r.group, r.deleted_in_group) = if i < 5 { (Some(1), 2) } else { (Some(2), 1) };
+        }
+        assert_eq!(text(&thinned), "runs of the same series that were deleted from the store: 3");
     }
 
     #[test]

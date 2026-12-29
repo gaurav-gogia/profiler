@@ -104,6 +104,9 @@ pub struct RunArgs {
     /// Leave the time series out of the store and the JSON
     #[arg(long)]
     no_samples: bool,
+    /// Do not record what every single process used
+    #[arg(long)]
+    no_processes: bool,
     /// Do not store the result
     #[arg(long)]
     no_store: bool,
@@ -202,6 +205,7 @@ fn job(args: &RunArgs, interval_ns: u64, output: &Output) -> Result<Job, Failure
         },
         paths,
         keep_samples: !args.no_samples,
+        processes: !args.no_processes,
         live: wants_live(args, output).then_some(output.glyphs),
     })
 }

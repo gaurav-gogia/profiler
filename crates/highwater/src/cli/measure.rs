@@ -30,6 +30,8 @@ pub struct Job {
     pub config: RunConfig,
     pub paths: Vec<Declared>,
     pub keep_samples: bool,
+    /// Whether to record what every single process used.
+    pub processes: bool,
     /// Set to show the live view.
     pub live: Option<Glyphs>,
 }
@@ -150,6 +152,7 @@ impl Job {
             stdout: stdio(&self.stdout, false, first)?,
             stderr: stdio(&self.stderr, false, first)?,
             backend: self.backend,
+            processes: self.processes,
         };
         // After the redirections are open: emptying an old file is not the work of the program.
         let before: Vec<Size> = self.paths.iter().map(|d| sizes::scan(&d.path)).collect();
@@ -194,6 +197,7 @@ impl Job {
             metrics: outcome.metrics,
             warnings: outcome.warnings,
             samples: if self.keep_samples { outcome.samples } else { Vec::new() },
+            processes: outcome.processes,
             ..Default::default()
         };
         Ok((record, code))

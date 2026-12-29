@@ -1,6 +1,8 @@
 //! SQLite storage. Every run is written in one transaction.
+mod delete;
 mod experiments;
 mod migrate;
+mod processes;
 mod query;
 
 use crate::boot::Boot;
@@ -77,7 +79,13 @@ impl Store {
         let host_id: i64 = tx.query_row("SELECT id FROM hosts WHERE info = ?1", [&host], |r| r.get(0))?;
         let group = match run.group {
             Some(g) => g,
-            None => tx.query_row("SELECT coalesce(max(group_id), 0) + 1 FROM runs", [], |r| r.get(0))?,
+            // Two maxima, because each of them needs only one look at an index.
+            None => tx.query_row(
+                "SELECT max(coalesce((SELECT max(group_id) FROM runs), 0),
+                            coalesce((SELECT max(group_id) FROM deleted_runs), 0)) + 1",
+                [],
+                |r| r.get(0),
+            )?,
         };
         tx.execute(
             "INSERT INTO runs (group_id, warmup, label, started_at, program, args, cwd, env_names, backend,
@@ -152,6 +160,9 @@ impl Store {
                 }
             }
             experiments::insert_place(&tx, id, run.place.as_ref(), &run.factors)?;
+            if let Some(list) = &run.processes {
+                processes::insert_processes(&tx, id, list)?;
+            }
         }
         tx.commit()?;
         run.id = Some(id);
@@ -161,7 +172,8 @@ impl Store {
         Ok(id)
     }
 
-    /// Matching runs without their samples, oldest first. Every selector must match a run.
+    /// Matching runs without their samples and processes, oldest first. Every selector must match
+    /// a run.
     pub fn select(&self, query: &Query) -> Result<Vec<RunRecord>> {
         let mut selectors = query.selectors.clone();
         for s in selectors.iter_mut().filter(|s| **s == Selector::Last) {
@@ -290,7 +302,8 @@ impl Store {
             "SELECT runs.id, runs.group_id, runs.warmup, runs.label, runs.started_at, runs.program, runs.args,
                     runs.cwd, runs.env_names, runs.backend, runs.interval_ns, runs.exit, runs.timed_out,
                     runs.partial, runs.tool_version, (SELECT info FROM hosts WHERE hosts.id = runs.host_id),
-                    runs.host_id, v.boot_id, v.boot_source, v.uptime_ns, v.config_repeat, v.boot_run, v.boot_repeat
+                    runs.host_id, v.boot_id, v.boot_source, v.uptime_ns, v.config_repeat, v.boot_run, v.boot_repeat,
+                    (SELECT count(*) FROM deleted_runs d WHERE d.group_id = runs.group_id)
              FROM {RUNS} WHERE {} ORDER BY runs.id",
             conditions.sql()
         ))?;
@@ -333,6 +346,7 @@ impl Store {
         Ok(RunRecord {
             id: Some(id),
             group: Some(r.get(1)?),
+            deleted_in_group: r.get::<_, i64>(23)? as u64,
             warmup: r.get(2)?,
             label: r.get(3)?,
             tags: firsts("SELECT tag, '' FROM tags WHERE run_id = ?1 ORDER BY tag")?,
@@ -359,6 +373,7 @@ impl Store {
             metrics,
             warnings: firsts("SELECT text, '' FROM warnings WHERE run_id = ?1 ORDER BY seq")?,
             samples: Vec::new(),
+            processes: None,
         })
     }
 
@@ -475,7 +490,7 @@ fn insert_size(tx: &Transaction, run: i64, name: &str, moment: &str, s: &Size) -
 mod tests {
     use super::*;
     use crate::metrics as m;
-    use crate::platform::Exit;
+    use crate::platform::{Exit, ProcessList, ProcessUsage};
     use crate::sizes::scan;
 
     fn record(label: &str) -> RunRecord {
@@ -541,11 +556,26 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("s.db");
         let mark = Mark { mark: MarkKind::Stale, reason: Some("r".into()), marked_at: "2026-12-24T00:00:00Z".into() };
-        let mut run = RunRecord { boot: boot("b1"), marks: vec![mark], sizes: sizes(7), ..record("x") };
+        let main = ProcessUsage {
+            pid: 7,
+            parent: None,
+            name: "a \"b\"".into(),
+            first_ns: 0,
+            last_ns: 9,
+            cpu_ns: Some(5),
+            rss_peak: Some(4096),
+            read_bytes: Some(0),
+            written_bytes: None,
+        };
+        let child = ProcessUsage { parent: Some(0), cpu_ns: None, rss_peak: None, pid: u32::MAX, ..main.clone() };
+        let list = ProcessList { quality: Quality::Sampled, processes: vec![main, child], unlisted: 3 };
+        let mut run =
+            RunRecord { boot: boot("b1"), marks: vec![mark], sizes: sizes(7), processes: Some(list), ..record("x") };
         let id = Store::create_or_open(&path).unwrap().insert(&mut run).unwrap();
         let store = Store::open(&path).unwrap();
         let mut back = store.select(&Query { selectors: vec![Selector::Run(id)], ..all() }).unwrap().remove(0);
         store.load_samples(&mut back).unwrap();
+        store.load_processes(&mut back).unwrap();
         assert_eq!(format!("{run:?}"), format!("{back:?}"));
     }
 
@@ -748,6 +778,11 @@ mod tests {
             ("v1_factors", "run_id name value number"),
             ("v1_experiments", "experiment_id name directory ordering seed reboot started_at planned_runs runs"),
             ("v1_experiment_runs", "run_id experiment_id position block repeated_later"),
+            (
+                "v1_processes",
+                "run_id seq parent_seq pid name first_ns last_ns cpu_ns rss_peak_bytes read_bytes written_bytes \
+                 quality",
+            ),
         ] {
             let q = store.db.prepare(&format!("SELECT * FROM {view}")).unwrap();
             assert_eq!(q.column_names().collect::<Vec<_>>().join(" "), columns, "{view}");

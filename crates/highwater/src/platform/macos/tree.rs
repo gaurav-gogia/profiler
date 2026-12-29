@@ -1,7 +1,8 @@
 //! The processes of a run, followed from parent to child with libproc.
 use super::kqueue::{Kqueue, event};
 use super::monotonic_ns;
-use crate::platform::{Sample, SampleSource};
+use super::processes::Recorder;
+use crate::platform::{ProcessList, Sample, SampleSource};
 use std::collections::HashSet;
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -20,6 +21,8 @@ struct Usage {
     started: u64,
     /// CPU time including the children it has reaped, in units of the Mach clock.
     cpu_ticks: u64,
+    /// CPU time of this process alone.
+    own_ticks: u64,
     rss: u64,
     footprint: u64,
     /// Storage IO of this process alone.
@@ -37,9 +40,11 @@ fn usage(pid: i32) -> io::Result<Usage> {
         }
         info
     };
+    let own_ticks = info.ri_user_time + info.ri_system_time;
     Ok(Usage {
         started: info.ri_proc_start_abstime,
-        cpu_ticks: info.ri_user_time + info.ri_system_time + info.ri_child_user_time + info.ri_child_system_time,
+        cpu_ticks: own_ticks + info.ri_child_user_time + info.ri_child_system_time,
+        own_ticks,
         rss: info.ri_resident_size,
         footprint: info.ri_phys_footprint,
         read: info.ri_diskio_bytesread,
@@ -100,7 +105,7 @@ fn children(pid: i32, list: &mut Vec<i32>) {
 }
 
 /// The Mach clock ticks once per nanosecond on Intel, but not on Apple silicon.
-fn ticks_to_us(ticks: u64) -> u64 {
+fn ticks_to_ns(ticks: u64) -> u64 {
     static RATIO: OnceLock<(u32, u32)> = OnceLock::new();
     let (numer, denom) = *RATIO.get_or_init(|| {
         #[allow(deprecated)] // the suggested crate only wraps the same call
@@ -111,12 +116,18 @@ fn ticks_to_us(ticks: u64) -> u64 {
             (info.numer.max(1), info.denom.max(1))
         }
     });
-    (u128::from(ticks) * u128::from(numer) / u128::from(denom) / 1000) as u64
+    (u128::from(ticks) * u128::from(numer) / u128::from(denom)) as u64
+}
+
+fn ticks_to_us(ticks: u64) -> u64 {
+    ticks_to_ns(ticks) / 1000
 }
 
 struct Process {
     pid: i32,
     usage: Usage,
+    /// Position in the list of the recorder.
+    record: Option<usize>,
     /// Its parent has exited, so its usage will never be added to that of the main process.
     orphan: bool,
 }
@@ -158,6 +169,8 @@ pub struct Tree {
     /// Those of them that may be part of it after all.
     untraced: Vec<i32>,
     list: Vec<i32>,
+    /// Only set to record single processes.
+    recorder: Option<Recorder>,
 }
 
 pub fn lock(tree: &Mutex<Tree>) -> MutexGuard<'_, Tree> {
@@ -165,7 +178,7 @@ pub fn lock(tree: &Mutex<Tree>) -> MutexGuard<'_, Tree> {
 }
 
 impl Tree {
-    pub fn new(queue: Arc<Kqueue>) -> Tree {
+    pub fn new(queue: Arc<Kqueue>, processes: bool) -> Tree {
         Tree {
             queue,
             root: 0,
@@ -184,6 +197,7 @@ impl Tree {
             foreign: HashSet::new(),
             untraced: Vec::new(),
             list: Vec::new(),
+            recorder: processes.then(Recorder::default),
         }
     }
 
@@ -258,13 +272,27 @@ impl Tree {
 
     fn add(&mut self, pid: i32, orphan: bool) {
         // Even if the process is gone a moment later, its children can be recognized by this.
-        if let Some(id) = identity(pid) {
-            self.known.insert(id.unique);
+        let id = identity(pid);
+        let mut new = false;
+        if let Some(id) = &id {
+            new = self.known.insert(id.unique);
             self.known_versions.insert(id.version);
         }
-        match usage(pid) {
+        let usage = usage(pid);
+        let record = match (&mut self.recorder, &usage) {
+            (Some(recorder), Ok(usage)) => {
+                let unique = id.map(|id| (id.unique, id.parent_unique));
+                recorder.begin(pid, unique, ticks_to_ns(usage.started))
+            }
+            (Some(recorder), Err(_)) if new => {
+                recorder.missed();
+                None
+            }
+            _ => None,
+        };
+        match usage {
             Ok(usage) => {
-                self.processes.push(Process { pid, usage, orphan });
+                self.processes.push(Process { pid, usage, record, orphan });
                 self.orphans += u32::from(orphan);
                 // Fails if the process has exited, and then it cannot fork either.
                 let _ = self.queue.apply(event(
@@ -319,7 +347,12 @@ impl Tree {
                     continue;
                 }
             }
-            if let Some(threads) = threads(p.pid) {
+            let threads = threads(p.pid);
+            if let Some((recorder, record)) = self.recorder.as_mut().zip(p.record) {
+                let alive_ns = threads.map(|_| monotonic_ns());
+                recorder.update(record, ticks_to_ns(p.usage.own_ticks), p.usage.rss, alive_ns);
+            }
+            if let Some(threads) = threads {
                 now.processes += 1;
                 now.threads += threads;
                 now.rss += p.usage.rss;
@@ -348,6 +381,12 @@ impl Tree {
             // SAFETY: no preconditions. The process may have exited already, which is harmless.
             unsafe { libc::kill(p.pid, libc::SIGKILL) };
         }
+    }
+
+    /// Stops recording. `exit_ns` is the end of the main process.
+    pub fn recorded(&mut self, exit_ns: u64) -> Option<ProcessList> {
+        let main = u32::try_from(self.root).ok();
+        self.recorder.take().map(|r| r.finish(main, exit_ns))
     }
 
     /// CPU time of the whole tree as far as samples have seen it.

@@ -181,6 +181,26 @@ Checked on 2026-12-29 with 30 pairs of runs in random order. Each pair ran the s
 
 No effect was found. The workload did not read the declared files, so this does not show what the scan does to a program that starts with cold caches.
 
+## Do process records change the result?
+
+Checked on 2026-12-29 with 40 pairs of runs in random order, one with and one without `--no-processes`. The table shows the median change caused by the records, with its 95 % bootstrap interval.
+
+| Workload | Metric | Windows 11 | WSL2 |
+|---|---|---|---|
+| 100 processes, one after the other | Wall time | +0.3 % (−0.9 to +0.9) | +5.4 % (−6.2 to +13.1) |
+| | CPU time | +0.3 % (−0.1 to +0.8) | −1.1 % (−3.3 to +1.6) |
+| | CPU time of `highwater` | +50 % (+49 to +51) | +12 % (+6 to +22) |
+| 31 processes in a tree | Wall time | +1.0 % (−2.0 to +3.4) | −0.8 % (−4.5 to +4.5) |
+| | CPU time | +0.1 % (−1.2 to +1.7) | 0.0 % (−0.1 to 0.0) |
+| | CPU time of `highwater` | +86 % (+82 to +94) | +13 % (+4 to +21) |
+| 1 process, 150 ms | Wall time | 0.0 % (−0.2 to +0.2) | −0.5 % (−3.4 to +3.6) |
+| | CPU time | −0.8 % (−1.7 to −0.1) | 0.0 % (0.0 to +0.1) |
+| | CPU time of `highwater` | +7 % (+4 to +8) | +12 % (+2 to +21) |
+
+- **No effect on the measured program was found.** On WSL2 the wall time was too noisy to rule out a few percent.
+- Two intervals did not contain zero, although nothing was expected: the CPU time of the single process on Windows in the table, and the peak RSS of the tree on Windows (−3.5 %, −5.7 to −0.6). Neither came back with more pairs: −0.3 % (−0.9 to +0.8) in 60 pairs, and 0.0 % (−1.6 to +2.2) in 120 pairs. Among this many intervals, some miss by chance.
+- **`highwater` itself works more on Windows,** about 0.15 ms per process, because it asks for the name, the parent and the counters of each. This time is not part of the program's CPU time. Use `--no-processes` for programs that start thousands of processes.
+
 ## Statistics
 
 | Method | Used for | Source |
@@ -224,6 +244,30 @@ Simulated on 2026-12-29 with the code of `highwater` itself, 1000 experiments pe
 
 `tests/stats.rs` repeats this simulation and compares the p-values with SciPy 1.16.1. The simulated machine changes from round to round and not within one. A disturbance that hits only one run of a round does not cancel out.
 
+### The regression check
+
+`compare --fail-on METRIC:PERCENT` asks a different question than a verdict: not whether there is a change, but whether the metric got worse by more than a limit.
+
+| Outcome | Condition | Exit code |
+|---|---|---|
+| Worse | The corrected p-value is below 0.05, and the whole 95 % interval of the change lies beyond the limit | 1 |
+| Not worse | The whole interval lies within the limit, and there are enough runs for a p-value below 0.05 | 0 |
+| Unclear | Everything else, also if a value is missing | 3 |
+
+With several checks, one that is worse decides, then one that is unclear. More is worse, except for `rate.input` and `size.saved_pct`. If the baseline is zero there is no percentage, and any significant increase is worse. With fewer than 4 runs on each side the outcome is always unclear, even if all values are equal.
+
+Simulated on 2026-12-29 with the code of `highwater` itself: 10 runs on each side with skewed noise, 1000 experiments per question. `tests/stats.rs` repeats it.
+
+| Question | Result |
+|---|---|
+| How often is any of 4 identical candidates called worse, with a limit of 0 %? | 2.3 % |
+| How often is a candidate called worse that is exactly at the limit of 5 %? | 2.0 % |
+| How often is a candidate called not worse that is just beyond the limit? | 1.4 % |
+| How often is a candidate found that is 15 % slower, with a limit of 5 %? | 98.4 % |
+| How often is an identical candidate cleared, with a limit of 10 %? | 98.9 % |
+
+Real noise is often larger than in this simulation. The outcome is then more often unclear, not more often wrong, as long as the runs are independent.
+
 ### How well it works
 
 This section is about groups that are compared as a whole. Simulated on 2026-12-29 with a separate implementation of the same methods in Python: 5 to 20 runs, with bell-shaped, skewed and two-peaked values. Each case had 4000 experiments with 1000 resamples, and 2000 for the last question.
@@ -254,6 +298,7 @@ This section is about groups that are compared as a whole. Simulated on 2026-12-
 | Trade-off | The medians of the first two main metrics against each other | From 2 to 6 groups |
 | Over time | CPU, resident memory, bytes read and written of the repeated runs, with their median | At most 6 groups and 30 runs of each, spread evenly over the group |
 | Order | Every run by its position in time, with a ring around the first run since boot | From 3 runs and up to 6 groups |
+| Processes | Start and end of every process | Only in a report about one run. The 40 processes with the most CPU time |
 
 - **Axes start at zero** if the smallest value is at most half of the largest. Otherwise they start higher, and the chart says so. An axis covers at least 2 % of its values, because the noise between nearly equal runs would otherwise fill the whole chart.
 - **Values over time** are rates over windows of at least 100 ms, except for memory. A line has at most 300 points, and keeps the smallest and the largest value of each stretch.

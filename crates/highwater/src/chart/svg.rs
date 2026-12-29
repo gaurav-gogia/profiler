@@ -158,6 +158,15 @@ impl Look {
         tag.set("fill", COLORS[self.slot()]).with(RING).empty();
     }
 
+    /// A bar around `middle`. Even the shortest one can be seen.
+    pub fn bar(self, m: &mut Markup, (from, to): (f64, f64), middle: f64, height: f64, title: &str) {
+        const SHORTEST: f64 = 2.0;
+        let (top, bottom, to) = (px(middle - height / 2.0), px(middle + height / 2.0), to.max(from + SHORTEST));
+        let path = format!("M{0} {top}L{1} {top}L{1} {bottom}L{0} {bottom}z", px(from), px(to));
+        let tag = m.tag("path").set("d", path).set("class", FILLS[self.slot()]).set("fill", COLORS[self.slot()]);
+        tag.holding(|m| m.tag("title").text(title));
+    }
+
     /// One mark for every run. Runs beyond a number that nobody can point at share one element,
     /// which keeps thousands of them small, but gives up the text under the pointer.
     pub fn dots(self, m: &mut Markup, dots: &[Dot], radius: f64, shape: Shape) {

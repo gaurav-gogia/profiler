@@ -5,9 +5,11 @@ use super::units;
 use crate::group::{self, Key};
 use crate::metrics::{self as m, Def};
 use crate::record::{MarkKind, RunRecord};
+use crate::report::gate::Checked;
 use crate::report::{Check, Compared, Dataset, checks};
 use crate::stats::across::summarize;
 use crate::stats::compare::{Comparison, Correction, Verdict, tests};
+use crate::stats::gate::Outcome;
 use anstyle::Style;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
@@ -300,6 +302,42 @@ pub fn comparison(w: &mut impl Write, d: &Dataset, extra: &[String], layout: Lay
     writeln!(w)
 }
 
+/// The result of the regression check, one line per limit and candidate.
+pub fn gate(w: &mut impl Write, d: &Dataset, checked: &[Checked], layout: Layout) -> io::Result<()> {
+    let names = d.short_names();
+    let mut undecided = false;
+    writeln!(w, " {}", paint(theme::TITLE, "Regression check"))?;
+    for c in checked {
+        let (style, glyph, word) = match c.outcome {
+            Outcome::Worse => (theme::BAD, layout.glyphs.fail, "worse"),
+            Outcome::NotWorse => (theme::GOOD, layout.glyphs.ok, "not worse"),
+            Outcome::Unclear => (theme::CAUTION, layout.glyphs.warn, "unclear"),
+        };
+        undecided |= c.outcome == Outcome::Unclear;
+        let interval = d.compared(c.limit.def, c.candidate).map(|x| change_cells(x)[1].clone());
+        let interval = interval.filter(|i| i != "-").map_or(String::new(), |i| format!(", change {i}"));
+        let direction = if c.limit.def.more_is_better() { "less" } else { "more" };
+        let text = format!(
+            "{word}: {} of {}{interval}; the limit is {} % {direction}",
+            c.limit.def.label_in_text(),
+            names[c.candidate],
+            c.limit.percent
+        );
+        for (i, line) in wrap(&text, layout.width.saturating_sub(5)).iter().enumerate() {
+            let lead = if i == 0 { paint(style, glyph) } else { " ".into() };
+            writeln!(w, " {lead} {line}")?;
+        }
+    }
+    if undecided {
+        let text = "unclear: these runs show neither a change beyond the limit nor that there is none; more runs or a \
+                    larger limit help";
+        for line in wrap(text, layout.width.saturating_sub(2)) {
+            writeln!(w, " {}", paint(theme::DIM, line))?;
+        }
+    }
+    writeln!(w)
+}
+
 /// How to read a comparison.
 pub fn explanations(d: &Dataset) -> Vec<String> {
     let mut out = Vec::new();
@@ -392,6 +430,23 @@ mod tests {
                 assert!(text.contains("95 % interval") || width < 80, "{width}\n{text}");
                 assert!(text.contains("Delta") || width <= 80, "{width}\n{text}");
             }
+        }
+    }
+
+    #[test]
+    fn the_regression_check_fits_and_explains_doubt() {
+        let runs = runs();
+        let mut d = dataset(&runs);
+        d.groups[1].names = vec!["a candidate with a long name that needs more than one line".into()];
+        let limits = ["time.wall:5", "rate.input:0.5"].map(|l| l.parse().unwrap());
+        let checked = crate::report::gate::check(&d, &limits);
+        for width in [50, 160] {
+            let mut out = Vec::new();
+            gate(&mut out, &d, &checked, Layout { width, glyphs: UNICODE, verbose: false }).unwrap();
+            let text = String::from_utf8(anstream::adapter::strip_bytes(&out).flatten().copied().collect()).unwrap();
+            assert!(text.lines().all(|l| l.chars().count() <= width), "{width}\n{text}");
+            assert!(text.contains("not worse: wall time of") && text.contains("unclear: input"), "{text}");
+            assert!(width < 160 || text.contains("the limit is 0.5 % less"), "{text}");
         }
     }
 

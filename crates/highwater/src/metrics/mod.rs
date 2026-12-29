@@ -80,6 +80,11 @@ pub struct Def {
 }
 
 impl Def {
+    /// For the regression check. For all other metrics less is better.
+    pub fn more_is_better(&self) -> bool {
+        [RATE_INPUT, SIZE_SAVED_PCT].contains(&self)
+    }
+
     /// The label inside of a sentence: `wall time`, but `RSS peak`.
     pub fn label_in_text(&self) -> String {
         let mut letters = self.label.chars();

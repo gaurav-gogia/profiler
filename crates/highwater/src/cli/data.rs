@@ -8,10 +8,12 @@ use crate::import::xlsx_legacy;
 use crate::metrics::{self, Def};
 use crate::platform::terminal_width;
 use crate::record::RunRecord;
+use crate::report::gate::{self, Limit};
 use crate::report::redact::{HIDDEN, redact};
 use crate::report::tables::{self, Units};
 use crate::report::{self, Dataset, Excluded, Request, Set, Tested};
 use crate::stats::compare::Correction;
+use crate::stats::gate::Outcome;
 use crate::store::{Selector, Warmup};
 use crate::ui::overview;
 use crate::ui::report::{Layout, Report};
@@ -24,6 +26,10 @@ use std::path::{Path, PathBuf};
 /// Smaller changes, in percent, rarely matter to anyone.
 pub const DEFAULT_MIN_EFFECT: f64 = 1.0;
 
+// Exit codes of the regression check. A CI job must be able to tell doubt from a bad result.
+const WORSE: u8 = 1;
+const UNCLEAR: u8 = 3;
+
 /// Show stored runs
 #[derive(clap::Args)]
 #[command(after_help = SELECTORS)]
@@ -31,6 +37,9 @@ pub struct ShowArgs {
     /// Runs to show; the last one if neither runs nor filters are given
     #[arg(value_name = "RUNS")]
     runs: Vec<Selector>,
+    /// Also list every process of the run
+    #[arg(long)]
+    processes: bool,
     #[command(flatten)]
     include: Include,
     #[command(flatten)]
@@ -58,6 +67,12 @@ pub struct CompareArgs {
     /// Write the result as JSON, '-' for standard output instead of the table
     #[arg(long, value_name = "FILE")]
     json: Option<PathBuf>,
+    /// Check that no candidate is worse than the baseline by more than this, for example
+    /// time.wall:5 (repeatable). Exits with 1 if one is, and with 3 if that is unclear. Without
+    /// --metric, only these metrics are compared. More is worse, except for rate.input and
+    /// size.saved_pct
+    #[arg(long, value_name = "METRIC:PERCENT")]
+    fail_on: Vec<Limit>,
     #[command(flatten)]
     judging: Judging,
     #[command(flatten)]
@@ -81,9 +96,9 @@ pub struct Judging {
 }
 
 impl Judging {
-    fn tested(&self, verbose: bool) -> Tested {
+    fn tested(&self, limits: &[Limit], verbose: bool) -> Tested {
         let mut named: Vec<&'static Def> = Vec::new();
-        for def in &self.metric {
+        for def in self.metric.iter().chain(limits.iter().map(|l| &l.def)) {
             if !named.contains(def) {
                 named.push(def);
             }
@@ -144,6 +159,9 @@ pub struct ExportArgs {
     /// Most points per time series in a workbook. The smallest and largest values are kept
     #[arg(long, value_name = "N", default_value_t = 2000, value_parser = clap::value_parser!(u32).range(4..))]
     samples_per_run: u32,
+    /// Include every process of the runs (JSON and XLSX; for CSV use --table processes)
+    #[arg(long)]
+    processes: bool,
     /// What a CSV file contains
     #[arg(long, value_name = "TABLE", value_enum, default_value = "runs")]
     table: CsvTable,
@@ -178,6 +196,8 @@ enum CsvTable {
     Metrics,
     /// One row per sample
     Samples,
+    /// One row per run and process
+    Processes,
     /// Two rows per run and declared path
     Sizes,
     /// One row per group and metric
@@ -218,6 +238,9 @@ pub fn show(args: ShowArgs, output: &Output) -> Result<u8, Failure> {
     let (mut runs, left_out) = args.include.apply(runs, &selectors)?;
     if let [one] = &mut runs[..] {
         store.load_samples(one)?;
+        store.load_processes(one)?;
+    } else if args.processes {
+        return Err(usage("--processes shows one run".into(), "name a single run, for example: last"));
     }
     let notes: Vec<String> = left_out.text().into_iter().collect();
     print(
@@ -225,6 +248,9 @@ pub fn show(args: ShowArgs, output: &Output) -> Result<u8, Failure> {
         |w, layout| match &runs[..] {
             [one] => {
                 Report(one).write_with_charts(w, layout)?;
+                if args.processes {
+                    Report(one).write_processes(w, layout)?;
+                }
                 overview::notes(w, &notes, layout)
             }
             many => overview::repetitions(w, many, &notes, layout),
@@ -312,13 +338,14 @@ pub fn compare(args: CompareArgs, output: &Output) -> Result<u8, Failure> {
         headings,
         sets,
         baseline: Some(baseline),
-        tested: args.judging.tested(output.verbose),
+        tested: args.judging.tested(&args.fail_on, output.verbose),
         min_effect: args.judging.min_effect,
         correction: args.judging.correction,
         excluded: Vec::new(),
     });
+    let checked = gate::check(&data, &args.fail_on);
     if let Some(path) = &args.json {
-        let write = || export::write(path, &json::compared(&data)?);
+        let write = || export::write(path, &json::compared(&data, &checked)?);
         write().map_err(|e: io::Error| Failure {
             message: format!("cannot write '{}': {e}", path.display()),
             hint: None,
@@ -327,9 +354,20 @@ pub fn compare(args: CompareArgs, output: &Output) -> Result<u8, Failure> {
     }
     if args.json.as_deref() != Some(Path::new("-")) {
         let notes: Vec<String> = left_out.text().into_iter().collect();
-        print(false, |w, layout| overview::comparison(w, &data, &notes, layout), output);
+        let draw = |w: &mut Vec<u8>, layout| {
+            overview::comparison(w, &data, &notes, layout)?;
+            if checked.is_empty() { Ok(()) } else { overview::gate(w, &data, &checked, layout) }
+        };
+        print(false, draw, output);
     }
-    Ok(0)
+    let any = |outcome| checked.iter().any(|c| c.outcome == outcome);
+    Ok(if any(Outcome::Worse) {
+        WORSE
+    } else if any(Outcome::Unclear) {
+        UNCLEAR
+    } else {
+        0
+    })
 }
 
 pub fn list(args: ListArgs, output: &Output) -> Result<u8, Failure> {
@@ -389,7 +427,7 @@ pub fn dataset(args: &Analysis, runs: &mut [RunRecord], verbose: bool) -> Result
         headings: keys.iter().map(|k| k.heading().to_string()).collect(),
         sets,
         baseline,
-        tested: args.judging.tested(verbose),
+        tested: args.judging.tested(&[], verbose),
         min_effect: args.judging.min_effect,
         correction: args.judging.correction,
         excluded,
@@ -414,10 +452,17 @@ pub fn export(args: ExportArgs, output: &Output) -> Result<u8, Failure> {
     if args.samples && (format == Format::Md || (format == Format::Csv && args.table != CsvTable::Samples)) {
         output.note("--samples has no effect here; use JSON, a workbook, or CSV with --table samples");
     }
+    if args.processes && (format == Format::Md || (format == Format::Csv && args.table != CsvTable::Processes)) {
+        output.note("--processes has no effect here; use JSON, a workbook, or CSV with --table processes");
+    }
     let store = output.open_store()?;
     let mut runs = store.select(&args.filters.query(args.runs.clone(), Warmup::Include))?;
-    if matches!(format, Format::Json | Format::Xlsx) && args.samples || args.table == CsvTable::Samples {
+    let has_details = matches!(format, Format::Json | Format::Xlsx);
+    if has_details && args.samples || args.table == CsvTable::Samples {
         runs.iter_mut().try_for_each(|r| store.load_samples(r))?;
+    }
+    if has_details && args.processes || args.table == CsvTable::Processes {
+        runs.iter_mut().try_for_each(|r| store.load_processes(r))?;
     }
     let with_statistics = match format {
         Format::Json => !args.by.is_empty() || args.baseline.is_some(),
@@ -451,6 +496,7 @@ pub fn export(args: ExportArgs, output: &Output) -> Result<u8, Failure> {
                 CsvTable::Runs => table::runs(&runs),
                 CsvTable::Metrics => tables::metrics(&runs),
                 CsvTable::Samples => tables::samples(&runs),
+                CsvTable::Processes => tables::processes(&runs),
                 CsvTable::Sizes => tables::sizes(&runs),
                 CsvTable::Summary => tables::summary(statistics(), Units::Base),
                 CsvTable::Comparisons => tables::comparisons(statistics()),
@@ -461,8 +507,11 @@ pub fn export(args: ExportArgs, output: &Output) -> Result<u8, Failure> {
         Format::Xlsx => {
             let points = args.samples.then_some(args.samples_per_run as usize);
             xlsx::workbook(&runs, statistics(), points).map_err(|e| Failure {
-                hint: matches!(e, WorkbookError::TooManySeries(_))
-                    .then(|| "select fewer runs, or leave out --samples".into()),
+                hint: match e {
+                    WorkbookError::TooManySeries(_) => Some("select fewer runs, or leave out --samples".into()),
+                    WorkbookError::TooManyProcesses(_) => Some("select fewer runs, or leave out --processes".into()),
+                    _ => None,
+                },
                 ..failed(e.to_string())
             })?
         }

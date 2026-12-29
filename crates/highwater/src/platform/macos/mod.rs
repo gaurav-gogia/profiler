@@ -3,6 +3,7 @@
 //! macOS has neither cgroups nor child subreapers. Processes that outlive their parent move
 //! to launchd, so their usage never reaches us at exit and has to come from samples.
 mod kqueue;
+mod processes;
 mod target;
 mod timer;
 mod tree;

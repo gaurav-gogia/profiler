@@ -2,8 +2,10 @@
 //! they cannot disagree.
 mod blocks;
 pub mod checks;
+pub mod gate;
 pub mod methods;
 pub mod over_time;
+pub mod processes;
 pub mod redact;
 pub mod series;
 pub mod tables;

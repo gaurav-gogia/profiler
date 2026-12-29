@@ -9,8 +9,12 @@ use std::path::{Path, PathBuf};
 const APPLICATION_ID: i32 = 0x4857_7472;
 
 /// Applied in order. The schema version of a store is the number of migrations it has seen.
-const MIGRATIONS: &[&str] =
-    &[include_str!("schema.sql"), include_str!("migrations/0002.sql"), include_str!("migrations/0003.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("schema.sql"),
+    include_str!("migrations/0002.sql"),
+    include_str!("migrations/0003.sql"),
+    include_str!("migrations/0004.sql"),
+];
 pub(super) const VERSION: i32 = MIGRATIONS.len() as i32;
 
 /// An upgrade that happened when the store was opened.

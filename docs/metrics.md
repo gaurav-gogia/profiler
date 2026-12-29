@@ -71,6 +71,26 @@ When and how the sizes are measured:
 | Directory | Its files count, its own entry does not | The same |
 | Alternate data streams on Windows | Not counted | Not counted |
 
+## Single processes
+
+Every run stores what each of its processes used, unless it was started with `--no-processes`. `show --processes`, `report` and `export --processes` show it. Only the name of a process is stored, never its arguments, because they can contain secrets.
+
+| Value | Linux | Windows | macOS |
+|---|---|---|---|
+| Quality | `sampled` | `exact`, or `estimated` if the processor has no constant cycle counter | `sampled` |
+| Processes that are listed | Those that a sample saw, and the main process | All | Those that were noticed |
+| Name | At most 15 characters. A program can choose it | File name of the program | File name of the program |
+| CPU time | Last sampled value, in steps of 10 ms. Final for the main process | Final, from the cycle counter | Last sampled value |
+| Largest RSS | Largest sampled value | Peak working set | Largest sampled value |
+| Bytes read and written | Last sampled value, and only for processes that have not waited for a child yet | Final | – |
+
+- **The usage of a process never includes its children.**
+- **Not attributed** is the CPU time of the run minus that of all listed processes. On Linux and macOS it holds the processes that no sample saw, and what the others used after their last sample. Processes are read about every 50 ms, so programs that start many short processes have a large part here. If it is 1 % or more, the report says so.
+- **A sampled 0 can mean "too little to see".** An assembler that writes its whole output just before it exits can show 0 bytes written.
+- **On Linux, a process that waited for a child has no bytes of its own.** The kernel then adds those of the child to it, and they cannot be told apart. Shells and `make` therefore show `n/a`.
+- At most 16,384 processes of a run are listed. The others are counted, and their usage is part of all totals.
+- Runs of versions before 0.4.0 have no list. Reports say "not recorded".
+
 ## What to watch out for
 
 - **Space on the disk can still change after the run.** Some file systems decide late where to store data, and `highwater` does not force them, because that would disturb the next run.

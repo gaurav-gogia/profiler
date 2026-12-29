@@ -132,7 +132,49 @@
           "description": "Only with --samples.",
           "type": "array",
           "items": { "$ref": "#/$defs/sample" }
+        },
+        "processes": { "$ref": "#/$defs/processes" }
+      }
+    },
+    "processes": {
+      "description": "In 'run --json', and in exports with --processes. Absent if the processes were not recorded.",
+      "type": "object",
+      "required": ["quality", "unlisted", "not_attributed_cpu_ns", "list"],
+      "properties": {
+        "quality": { "$ref": "#/$defs/quality" },
+        "unlisted": {
+          "description": "Processes that were noticed, but are missing from the list.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "not_attributed_cpu_ns": {
+          "description": "CPU time of the run that belongs to no process in the list. Null if it is not known.",
+          "type": ["number", "null"],
+          "minimum": 0
+        },
+        "list": {
+          "description": "Parents come before their children. The main process is the first.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/process" }
         }
+      }
+    },
+    "process": {
+      "description": "One process without its children. Times count from the start of the run. Null means not known.",
+      "type": "object",
+      "required": [
+        "pid", "parent", "name", "first_ns", "last_ns", "cpu_ns", "rss_peak_bytes", "read_bytes", "written_bytes"
+      ],
+      "properties": {
+        "pid": { "description": "The system can use a number again.", "type": "integer", "minimum": 0 },
+        "parent": { "description": "Position in 'list', starting at 0.", "type": ["integer", "null"], "minimum": 0 },
+        "name": { "type": "string" },
+        "first_ns": { "type": "integer", "minimum": 0 },
+        "last_ns": { "type": "integer", "minimum": 0 },
+        "cpu_ns": { "type": ["integer", "null"], "minimum": 0 },
+        "rss_peak_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "read_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "written_bytes": { "type": ["integer", "null"], "minimum": 0 }
       }
     },
     "host": {
@@ -321,6 +363,25 @@
           "description": "Paragraphs that describe how the numbers were made.",
           "type": "array",
           "items": { "type": "string" }
+        },
+        "gate": {
+          "description": "The regression check, one entry per limit and candidate. Only with 'compare --fail-on'.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/gate" }
+        }
+      }
+    },
+    "gate": {
+      "type": "object",
+      "required": ["metric", "candidate", "limit_pct", "worse_if", "outcome"],
+      "properties": {
+        "metric": { "type": "string" },
+        "candidate": { "$ref": "#/$defs/group_position" },
+        "limit_pct": { "description": "Largest change for the worse that is allowed.", "type": "number", "minimum": 0 },
+        "worse_if": { "description": "The bad direction.", "enum": ["higher", "lower"] },
+        "outcome": {
+          "description": "worse: beyond the limit. not_worse: within the limit. unclear: the runs do not show which of the two it is, or there are no values.",
+          "enum": ["worse", "not_worse", "unclear"]
         }
       }
     },

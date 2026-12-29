@@ -7,6 +7,7 @@ use std::process::Stdio;
 pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
+pub mod processes;
 mod sources;
 #[cfg(unix)]
 mod unix;
@@ -20,6 +21,7 @@ pub use linux::{
 pub use macos::{
     Timer, launch, monotonic_ns, online_cpus, process_cpu_ns, process_rss_peak, terminal_width, thread_cpu_ns,
 };
+pub use processes::{ProcessList, ProcessUsage};
 pub use sources::Sources;
 #[cfg(windows)]
 pub use windows::{
@@ -76,6 +78,8 @@ pub struct LaunchSpec {
     pub stdout: Stdio,
     pub stderr: Stdio,
     pub backend: BackendChoice,
+    /// Whether to record what every single process used.
+    pub processes: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -164,6 +168,10 @@ pub trait SampleSource: Send {
     fn has_fast_tier(&self) -> bool;
     /// Fills `out`. Must not allocate on backends with a fast tier.
     fn sample(&mut self, out: &mut Sample, slow: bool) -> std::io::Result<()>;
+    /// What this source has recorded about single processes. Called once, after the last sample.
+    fn processes(&mut self) -> Option<ProcessList> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -240,4 +248,8 @@ pub trait Target {
     /// Applies the orphan policy and collects final counters. Call after `Event::Exited`.
     /// With `OrphanPolicy::Wait`, Ctrl-C or the deadline kills what is left.
     fn finish(&mut self, orphans: OrphanPolicy, deadline_ns: Option<u64>) -> Result<FinalCounters, Error>;
+    /// The processes of the tree, unless the launch spec did not ask for them. `sampled` is what
+    /// the sample source has recorded, and `exit_ns` the end of the main process. Call after
+    /// `finish`.
+    fn processes(&mut self, sampled: Option<ProcessList>, exit_ns: u64) -> Option<ProcessList>;
 }

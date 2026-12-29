@@ -1,6 +1,7 @@
 //! The statistics against an independent implementation and against simulated runs.
 use highwater::stats::across::{ratio_interval, summarize};
 use highwater::stats::compare::{Correction, Evidence, Verdict, judge, mann_whitney};
+use highwater::stats::gate::{Outcome, decide};
 use highwater::stats::trend::mann_kendall;
 use serde_json::Value;
 
@@ -143,6 +144,48 @@ fn rounds_find_more_without_more_false_verdicts() {
     println!("false {wrong}, found by round {together}, found apart {apart}, covered {covered} of {experiments}");
     assert!(together > 2 * apart, "{together} by round and {apart} apart");
     assert!((910..=980).contains(&covered), "{covered} of {experiments}");
+}
+
+/// How often the regression check gives this outcome for one of several candidates that need
+/// `change` percent more than the baseline.
+fn outcomes(wanted: Outcome, change: f64, limit: f64, candidates: usize, experiments: usize) -> usize {
+    let mut runs = Runs(4);
+    (0..experiments)
+        .filter(|_| {
+            let baseline = runs.group(10);
+            let candidate =
+                |runs: &mut Runs| -> Vec<f64> { runs.group(10).iter().map(|v| v * (1.0 + change / 100.0)).collect() };
+            let evidence = (0..candidates).map(|_| Evidence::new(&baseline, &candidate(&mut runs)).unwrap()).collect();
+            judge(evidence, 1.0, Correction::Holm).iter().any(|c| decide(c, limit, false) == wanted)
+        })
+        .count()
+}
+
+#[test]
+fn the_regression_check_is_rarely_wrong() {
+    let experiments = 1000;
+    let questions = [
+        // The strictest limit is the hardest: every candidate is as good as the baseline.
+        (Outcome::Worse, 0.0, 0.0, 4),
+        (Outcome::Worse, 5.0, 5.0, 1),
+        // Just beyond the limit, an all-clear is wrong.
+        (Outcome::NotWorse, 5.1, 5.0, 1),
+        (Outcome::Worse, 15.0, 5.0, 1),
+        (Outcome::NotWorse, 0.0, 10.0, 1),
+    ];
+    let [false_alarms, at_the_limit, missed, found, cleared] = std::thread::scope(|s| {
+        questions
+            .map(|(wanted, change, limit, candidates)| {
+                s.spawn(move || outcomes(wanted, change, limit, candidates, experiments))
+            })
+            .map(|t| t.join().unwrap())
+    });
+    println!("alarms {false_alarms}, at the limit {at_the_limit}, missed {missed}, found {found}, cleared {cleared}");
+    // 5 % and two standard errors of this simulation.
+    for wrong in [false_alarms, at_the_limit, missed] {
+        assert!(wrong <= 64, "{wrong} of {experiments}");
+    }
+    assert!(found > 950 && cleared > 950, "{found} and {cleared} of {experiments}");
 }
 
 #[test]

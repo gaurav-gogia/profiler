@@ -5,10 +5,12 @@ mod svg;
 pub use svg::COLORS;
 
 use crate::markup::Markup;
-use crate::metrics::Def;
+use crate::metrics::{Def, Quality};
+use crate::platform::ProcessList;
 use crate::record::RunRecord;
 use crate::report::Dataset;
 use crate::report::over_time::{MOST_GROUPS, Overlay};
+use crate::report::processes::shown_name;
 use crate::report::tables::scale;
 use crate::stats::across::Summary;
 use crate::ui::units;
@@ -46,13 +48,16 @@ pub struct Charts {
     pub trade_off: Option<Chart>,
     pub over_time: Vec<Chart>,
     pub order: Vec<Chart>,
+    /// Only if there is a single run.
+    pub processes: Option<Chart>,
     /// Why a chart is missing.
     pub notes: Vec<String>,
 }
 
 impl Charts {
     pub fn all(&self) -> impl Iterator<Item = &Chart> {
-        self.spread.iter().map(|c| &c.1).chain(&self.trade_off).chain(&self.over_time).chain(&self.order)
+        let of_groups = self.spread.iter().map(|c| &c.1).chain(&self.trade_off);
+        of_groups.chain(&self.over_time).chain(&self.order).chain(&self.processes)
     }
 }
 
@@ -82,7 +87,60 @@ pub fn draw(data: &Dataset, runs: &[RunRecord], overlays: &[Overlay]) -> Charts 
     if !overlays.is_empty() && groups > MOST_GROUPS {
         out.notes.push(format!("Only the first {MOST_GROUPS} groups are drawn over time."));
     }
+    if let [run] = runs {
+        out.processes = run.processes.as_ref().filter(|list| list.processes.len() > 1).map(timeline);
+    }
     out
+}
+
+/// When the processes of a run lived.
+fn timeline(list: &ProcessList) -> Chart {
+    const ROW: f64 = 18.0;
+    const BAR: f64 = 10.0;
+    const LONGEST_NAME: f64 = 170.0;
+    const CPU_WIDTH: f64 = 80.0;
+    let all = &list.processes;
+    let mut shown: Vec<usize> = (0..all.len()).collect();
+    shown.sort_by_key(|&i| std::cmp::Reverse(all[i].cpu_ns));
+    shown.truncate(MOST_ROWS);
+    shown.sort_unstable(); // parents before their children
+
+    let end = all.iter().map(|p| p.last_ns).max().unwrap_or(0) as f64;
+    let time = scale(crate::metrics::Unit::Nanoseconds, end);
+    let names: Vec<String> = shown.iter().map(|&i| shown_name(&all[i].name)).collect();
+    let widest = names.iter().map(|n| text_width(n, FONT_SIZE)).fold(0.0, f64::max).clamp(50.0, LONGEST_NAME);
+    let cpu_end = MARGIN + widest + CPU_WIDTH;
+    let axis = Axis::new([0.0, end / time.divisor], 8, (cpu_end + 20.0, RIGHT));
+
+    let mut explanation = "Each bar is one process, from its start to its end.".to_string();
+    if list.quality != Quality::Exact {
+        explanation += " The processes were sampled, so ends can be too early and short processes can be missing.";
+    }
+    if shown.len() < all.len() {
+        let (n, of) = (shown.len(), units::count(all.len() as f64));
+        explanation += &format!(" These are the {n} of {of} processes with the most CPU time.");
+    }
+    let (id, title) = ("processes".to_string(), "Processes over time".to_string());
+    let svg = frame(&id, &title, &explanation, |m, top| {
+        text(m, (MARGIN, top + 6.0), Anchor::Start, DIM, "Process");
+        text(m, (cpu_end, top + 6.0), Anchor::End, DIM, "CPU time");
+        let top = top + 14.0;
+        let bottom = top + shown.len() as f64 * ROW;
+        axis_below(m, &axis, (top, bottom), &format!("time since the start of the run ({})", time.name));
+        for (row, (&i, name)) in shown.iter().zip(&names).enumerate() {
+            let p = &all[i];
+            let middle = top + (row as f64 + 0.5) * ROW;
+            let show = |ns: u64| units::duration(ns as f64);
+            let cpu = p.cpu_ns.map_or("n/a".into(), show);
+            short_text(m, (MARGIN, middle + 4.0), widest, INK, name);
+            text(m, (cpu_end, middle + 4.0), Anchor::End, DIM, &cpu);
+            let place = |ns: u64| axis.place(ns as f64 / time.divisor);
+            let about = format!("{name} ({}): {} to {}, CPU {cpu}", p.pid, show(p.first_ns), show(p.last_ns));
+            Look(0).bar(m, (place(p.first_ns), place(p.last_ns)), middle, BAR, &about);
+        }
+        bottom + 2.5 * LINE_HEIGHT
+    });
+    Chart { id, title, svg }
 }
 
 fn id(def: &Def, what: &str) -> String {
@@ -374,6 +432,7 @@ mod tests {
     use super::*;
     use crate::metrics as m;
     use crate::report::over_time::{Line, Panel};
+    use crate::report::processes::tests::{build, process};
     use crate::report::tests::{dataset, runs};
 
     fn overlay() -> Overlay {
@@ -389,7 +448,20 @@ mod tests {
         data.primary = vec![m::TIME_WALL, m::RSS_TREE_PEAK];
         let c = draw(&data, &runs, &[overlay()]);
         assert!(c.notes.is_empty(), "{:?}", c.notes);
-        c.spread.into_iter().map(|c| c.1).chain(c.trade_off).chain(c.over_time).chain(c.order).collect()
+        let of_groups = c.spread.into_iter().map(|c| c.1).chain(c.trade_off).chain(c.over_time).chain(c.order);
+        of_groups.chain(draw(&data, &[build()], &[]).processes).collect()
+    }
+
+    #[test]
+    fn only_the_busiest_processes_are_drawn() {
+        let mut run = build();
+        let list = run.processes.as_mut().unwrap();
+        list.processes.extend((0..60).map(|i| process(&format!("child{i}"), Some(0), 1000 + i)));
+        let svg = timeline(list).svg;
+        assert!(svg.as_str().contains("the 40 of 64 processes with the most CPU time"), "{}", svg.as_str());
+        assert!(svg.as_str().contains(">child59<") && !svg.as_str().contains(">child19<"));
+        list.processes.truncate(1);
+        assert!(draw(&dataset(&runs()), &[run], &[]).processes.is_none());
     }
 
     #[test]
@@ -404,7 +476,8 @@ mod tests {
                 "trade-off",
                 "rss-tree-over-time",
                 "time-wall-order",
-                "rss-tree-peak-order"
+                "rss-tree-peak-order",
+                "processes"
             ]
         );
         let texts = |c: &Chart| {
@@ -424,6 +497,7 @@ mod tests {
             &["time since the start of the run (ms)", "bytes, 2 of 8 runs", "The thick line is the median"],
             &["Wall time (s)", "one of 16 runs", "since boot", "run #9, fast: 8.030 s"],
             &["RSS peak, tree (KiB)", "position among these runs"],
+            &["time since the start of the run (ms)", "can be missing", "cc (600): 1.00 ms to 900.00 ms, CPU 500 ns"],
         ]) {
             let text = texts(chart);
             for part in parts {

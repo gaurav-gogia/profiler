@@ -5,6 +5,8 @@
 use super::clock::process_cycles;
 use super::handle::Handle;
 use super::job::Job;
+use super::monotonic_ns;
+use super::processes::{Origin, Recorder};
 use std::collections::HashMap;
 use std::io;
 use std::ptr::null_mut;
@@ -45,13 +47,27 @@ pub struct Tree {
     pub ended_cycles: u64,
     /// Largest peak working set of a process that has ended.
     pub ended_peak: u64,
+    /// Only set to record single processes.
+    pub recorder: Option<Recorder>,
 }
 
 impl Tree {
-    fn end(&mut self, process: &Handle) {
+    fn end(&mut self, pid: u32, process: &Handle) {
+        if let Some(recorder) = &mut self.recorder {
+            recorder.end(pid, process.raw(), monotonic_ns());
+        }
         self.ended_cycles += process_cycles(process.raw());
         let peak = memory(process.raw()).map_or(0, |m| m.PeakWorkingSetSize as u64);
         self.ended_peak = self.ended_peak.max(peak);
+    }
+
+    /// Records what processes that are still running have used so far, and stops recording.
+    pub fn take_recorder(&mut self) -> Option<Recorder> {
+        let mut recorder = self.recorder.take()?;
+        for (pid, process) in &self.live {
+            recorder.end(*pid, process.raw(), monotonic_ns());
+        }
+        Some(recorder)
     }
 
     pub fn cycles(&self) -> u64 {
@@ -108,8 +124,9 @@ pub fn lock(tree: &Mutex<Tree>) -> MutexGuard<'_, Tree> {
 }
 
 impl Watcher {
-    pub fn start(job: Arc<Job>) -> io::Result<Watcher> {
-        let tree = Arc::new(Mutex::new(Tree::default()));
+    pub fn start(job: Arc<Job>, processes: bool) -> io::Result<Watcher> {
+        let recorder = processes.then(Recorder::default);
+        let tree = Arc::new(Mutex::new(Tree { recorder, ..Tree::default() }));
         let shared = tree.clone();
         let thread = std::thread::Builder::new().name("job-watcher".into()).spawn(move || watch(&job, &shared))?;
         Ok(Watcher { tree, thread: Some(thread) })
@@ -132,6 +149,7 @@ impl Watcher {
 }
 
 fn watch(job: &Job, tree: &Mutex<Tree>) {
+    let recording = lock(tree).recorder.is_some();
     loop {
         let (mut message, mut key, mut detail) = (0, 0, null_mut());
         // SAFETY: all out-pointers are valid. The job passes a process id instead of a pointer.
@@ -142,8 +160,13 @@ fn watch(job: &Job, tree: &Mutex<Tree>) {
         let pid = detail as usize as u32;
         match message {
             JOB_OBJECT_MSG_NEW_PROCESS => {
+                let at_ns = monotonic_ns();
                 if let Some(process) = open(pid).filter(|p| job.contains(p.raw())) {
+                    let origin = recording.then(|| Origin::of(process.raw()));
                     let mut tree = lock(tree);
+                    if let Some((recorder, origin)) = tree.recorder.as_mut().zip(origin) {
+                        recorder.begin(pid, origin, at_ns);
+                    }
                     tree.seen += 1;
                     tree.live.insert(pid, process);
                 }
@@ -157,7 +180,7 @@ fn watch(job: &Job, tree: &Mutex<Tree>) {
                     unsafe { WaitForSingleObject(raw, 1000) };
                     let mut tree = lock(tree);
                     if let Some(process) = tree.live.remove(&pid) {
-                        tree.end(&process);
+                        tree.end(pid, &process);
                     }
                 }
             }

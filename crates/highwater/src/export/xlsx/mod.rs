@@ -25,6 +25,8 @@ const MAX_WIDTH_PIXELS: u32 = 420;
 pub enum WorkbookError {
     #[error("{0} time series do not fit on one sheet")]
     TooManySeries(usize),
+    #[error("{0} processes do not fit on one sheet")]
+    TooManyProcesses(usize),
     #[error(transparent)]
     Library(#[from] XlsxError),
 }
@@ -65,6 +67,7 @@ fn number_format(column: &str) -> Option<&'static str> {
         "cliffs_delta" | "delta_low" | "delta_high" => "0.00",
         "p" | "p_corrected" => "0.0000",
         "logical_bytes" | "allocated_bytes" | "files" => "#,##0",
+        "first_ns" | "last_ns" | "cpu_ns" | "rss_peak_bytes" | "read_bytes" | "written_bytes" => "#,##0",
         _ => return None,
     })
 }
@@ -135,6 +138,13 @@ pub fn workbook(runs: &[RunRecord], data: &Dataset, points: Option<usize>) -> Re
     runs_sheet(book.add_worksheet(), &own)?;
     if own.iter().any(|r| !r.sizes.is_empty()) {
         table_sheet(book.add_worksheet(), "Sizes", &tables::sizes(runs))?;
+    }
+    if runs.iter().any(|r| r.processes.is_some()) {
+        let processes = tables::processes(runs);
+        if processes.rows.len() > MAX_ROWS {
+            return Err(WorkbookError::TooManyProcesses(processes.rows.len()));
+        }
+        table_sheet(book.add_worksheet(), "Processes", &processes)?;
     }
     if points.is_some() {
         table_sheet(book.add_worksheet(), charts::SAMPLES, &samples.table)?;

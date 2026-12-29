@@ -1,12 +1,13 @@
 //! Launching the target through the shim, and controlling the running tree.
 use super::cgroup::{self, RunCgroup};
 use super::monotonic_ns;
+use super::processes::{self, Recorder};
 use super::procfs::{self, CgroupSource, ProcSource};
 use super::shim::{self, ShimSpec, ToMain, ToShim};
 use crate::platform::unix::{Signals, in_foreground, signals, take_byte};
 use crate::platform::{
-    BackendChoice, Context, Error, Event, FinalCounters, LaunchSpec, OrphanPolicy, SampleSource, Sources, Started,
-    Target, TreeSignal,
+    BackendChoice, Context, Error, Event, FinalCounters, LaunchSpec, OrphanPolicy, ProcessList, ProcessUsage,
+    SampleSource, Sources, Started, Target, TreeSignal,
 };
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::fd::{AsFd, AsRawFd, OwnedFd};
@@ -26,6 +27,10 @@ struct LinuxTarget {
     program: String,
     /// Main process. Valid until `finish`, because the shim keeps it as a zombie.
     pid: Option<Pid>,
+    record_processes: bool,
+    started_ns: u64,
+    /// The main process after its end. Set by `finish`.
+    ended: Option<ProcessUsage>,
 }
 
 pub fn launch(spec: LaunchSpec) -> Result<Box<dyn Target>, Error> {
@@ -72,6 +77,7 @@ pub fn launch(spec: LaunchSpec) -> Result<Box<dyn Target>, Error> {
     raise_descriptor_limit(); // after spawn, so the target keeps the original limit
 
     let program = spec.program.to_string_lossy().into_owned();
+    let record_processes = spec.processes;
     let msg = ToShim::Spec(ShimSpec {
         program: spec.program,
         args: spec.args,
@@ -80,7 +86,18 @@ pub fn launch(spec: LaunchSpec) -> Result<Box<dyn Target>, Error> {
         env_clear: spec.env_clear,
         cgroup_procs: cgroup.as_ref().map(|c| c.dir.join("cgroup.procs")),
     });
-    let target = LinuxTarget { shim, socket, signals, cgroup, warnings, program, pid: None };
+    let target = LinuxTarget {
+        shim,
+        socket,
+        signals,
+        cgroup,
+        warnings,
+        program,
+        pid: None,
+        record_processes,
+        started_ns: 0,
+        ended: None,
+    };
     shim::send(&target.socket, &msg).context("configure the helper process")?;
     match target.recv()? {
         ToMain::Ready => Ok(Box::new(target)),
@@ -88,7 +105,7 @@ pub fn launch(spec: LaunchSpec) -> Result<Box<dyn Target>, Error> {
     }
 }
 
-/// The slow tier caches two descriptors per process.
+/// The slow tier caches up to three descriptors per process.
 fn raise_descriptor_limit() {
     let mut limit = getrlimit(Resource::Nofile);
     limit.current = limit.maximum;
@@ -161,9 +178,10 @@ impl Target for LinuxTarget {
     fn sample_source(&mut self) -> Result<Box<dyn SampleSource>, Error> {
         let shim = self.shim.id() as i32;
         let what = "open the metric files";
+        let recorder = self.record_processes.then(|| Recorder::new(shim));
         Ok(match &self.cgroup {
-            Some(c) => Box::new(CgroupSource::new(&c.dir, shim).context(what)?),
-            None => Box::new(ProcSource::new(shim).context(what)?),
+            Some(c) => Box::new(CgroupSource::new(&c.dir, shim, recorder).context(what)?),
+            None => Box::new(ProcSource::new(shim, recorder).context(what)?),
         })
     }
 
@@ -172,6 +190,7 @@ impl Target for LinuxTarget {
         match self.recv()? {
             ToMain::Started { pid, before_ns, after_ns } => {
                 self.pid = Pid::from_raw(pid);
+                self.started_ns = before_ns;
                 Ok(Started { before_spawn_ns: before_ns, after_spawn_ns: after_ns })
             }
             ToMain::SpawnFailed { errno } => {
@@ -211,6 +230,9 @@ impl Target for LinuxTarget {
     }
 
     fn finish(&mut self, orphans: OrphanPolicy, deadline_ns: Option<u64>) -> Result<FinalCounters, Error> {
+        if self.record_processes {
+            self.ended = self.pid.and_then(|pid| processes::ended(pid.as_raw_nonzero().get() as u32));
+        }
         let mut killing = orphans == OrphanPolicy::Kill;
         if killing {
             self.kill_tree()?;
@@ -255,6 +277,11 @@ impl Target for LinuxTarget {
             end_ns,
             left_running,
         })
+    }
+
+    fn processes(&mut self, sampled: Option<ProcessList>, exit_ns: u64) -> Option<ProcessList> {
+        let main = ProcessUsage { first_ns: self.started_ns, last_ns: exit_ns, ..self.ended.take()? };
+        Some(processes::with_main(sampled, main))
     }
 }
 

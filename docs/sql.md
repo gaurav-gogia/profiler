@@ -25,6 +25,7 @@ rows = db.execute("""
 | `v1_runs` | Run | See below |
 | `v1_metrics` | Run and metric | `run_id`, `metric_id`, `value`, `unit`, `quality`, `source` |
 | `v1_samples` | Run and sample | `run_id`, `seq`, `t_ns`, `late_ns`, `cpu_us`, `mem_bytes`, `tasks`, `procs`, `rss_bytes`, `rchar`, `wchar` |
+| `v1_processes` | Run and process | `run_id`, `seq`, `parent_seq`, `pid`, `name`, `first_ns`, `last_ns`, `cpu_ns`, `rss_peak_bytes`, `read_bytes`, `written_bytes`, `quality` |
 | `v1_configurations` | Set of identical runs | `program`, `args`, `cwd`, `input_key`, `runs`, `used`, `warmups`, `faulty`, `stale`, `boots`, `first_since_boot`, `first_run_id`, `last_run_id` |
 | `v1_notes` | Run and note | `run_id`, `key`, `value` |
 | `v1_tags` | Run and tag | `run_id`, `tag` |
@@ -40,6 +41,7 @@ What to know about the values:
 - **`value` is `NULL` if a metric could not be measured.** `quality` is then `unavailable`, and `source` holds the reason. Never read it as zero.
 - Values are in the unit that the `unit` column names. [Metrics](metrics.md) explains each metric.
 - The counters in `v1_samples` are cumulative. `procs`, `rss_bytes`, `rchar` and `wchar` are `NULL` in samples that did not read them.
+- In `v1_processes`, `seq` 0 is the main process, and `parent_seq` is the `seq` of the parent. Times count from the start of the run. The usage of a process does not include its children. A value is `NULL` if it is not known. If `quality` is `sampled`, processes can be missing and values can be too low, see [Metrics](metrics.md#single-processes).
 - `used` in `v1_configurations` counts runs that are neither warmups nor marked.
 - `moment` in `v1_sizes` is `before` or `after`. `state` is `measured`, `missing`, `partial` or `unreadable`. The sizes are `NULL` if the path was unreadable, and too small if it was `partial`.
 - `block` in `v1_experiment_runs` is the round of the run, warmups included. It is `NULL` if the order was `sequential`.
@@ -64,6 +66,8 @@ What to know about the values:
 | `config_repeat` | Counts identical runs, starting at 1. Runs are identical if program, arguments, directory and `input_key` are equal |
 | `boot_run` | Counts all runs since the boot |
 | `boot_repeat` | Counts the runs with the same `input_key` since the boot, whatever their command was. Without an `input_key` it counts identical runs. 1 does not prove that the caches were empty: something else may have read the same files |
+
+The last three do not change when `highwater delete` removes earlier runs, so a repeated run never turns into a first one, and they can start above 1. New runs go on counting from the last run that is left. If none is left, they start at 1.
 
 Values given with `--env` are never stored. Two runs that differ only in such a value count as identical.
 
@@ -90,6 +94,14 @@ JOIN v1_factors f ON f.run_id = e.run_id AND f.name = 'level'
 JOIN v1_metrics m ON m.run_id = e.run_id AND m.metric_id = 'time.wall'
 WHERE e.experiment_id = 1 AND e.repeated_later = 0 AND r.warmup = 0 AND r.faulty = 0 AND r.stale = 0
 ORDER BY f.number, e.block;
+```
+
+CPU time by program name for one run:
+
+```sql
+SELECT name, count(*) AS processes, sum(cpu_ns) / 1e9 AS cpu_s
+FROM v1_processes WHERE run_id = 1
+GROUP BY name ORDER BY cpu_s DESC;
 ```
 
 Metrics that could not be measured, with the reason:

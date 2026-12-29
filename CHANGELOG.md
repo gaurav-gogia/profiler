@@ -11,6 +11,10 @@
 
 ### Added
 
+- Every run stores what each of its processes used: name, parent, start, end, CPU time, largest RSS and bytes. The report sums them by name, `show --processes` lists them as a tree, and an HTML report about one run draws them over time. CPU time that belongs to no listed process is shown as "not attributed". Arguments of these processes are never stored, and `run --no-processes` stores no processes at all. See [docs/metrics.md](docs/metrics.md#single-processes).
+- `export --processes` adds the processes to JSON and workbooks, and `export -f csv --table processes` writes them as a table.
+- `compare --fail-on METRIC:PERCENT` checks for a regression, for example in a CI job. It exits with 1 if a metric got worse by more than the limit, with 3 if the runs do not show whether it did, and with 0 otherwise. See [docs/methodology.md](docs/methodology.md#the-regression-check).
+- `delete` removes runs, or with `--samples-only` only their time series. It needs a selection, and asks for the number of runs unless `--yes` is given. The numbers of deleted runs are not used again, and comparisons say if runs of the same series are missing. A backup from an earlier upgrade, such as `highwater.db.v1.bak`, still contains the runs.
 - `bench` runs an experiment from a benchmark file: every combination of the listed values, in alternating or random order, with a cleanup command before each run. It continues after a failure, Ctrl-C or a reboot, and `--dry-run` shows the plan. See [docs/benchmarking.md](docs/benchmarking.md).
 - `report` writes one HTML file with charts, comparisons, warnings, methods, machines and commands. It works offline, has no scripts, and has a dark and a print version. With `-f svg` it writes every chart to its own file. `--by`, `--baseline`, `--metric`, `--redact` and the filters work as in `export`. The charts are explained in [docs/methodology.md](docs/methodology.md#charts).
 - Runs of an experiment are compared round by round, which finds smaller differences on a machine whose speed varies. A warning says so if that is not possible. See [docs/methodology.md](docs/methodology.md#comparing-round-by-round).

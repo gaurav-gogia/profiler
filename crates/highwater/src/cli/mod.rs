@@ -2,6 +2,7 @@
 mod bench;
 mod calibrate;
 mod data;
+mod delete;
 mod doctor;
 mod marks;
 mod measure;
@@ -64,6 +65,7 @@ enum Commands {
     Annotate(marks::AnnotateArgs),
     Mark(marks::MarkArgs),
     Tag(marks::TagArgs),
+    Delete(delete::DeleteArgs),
     Calibrate(Box<calibrate::CalibrateArgs>),
     /// Check what this machine can measure, and how to fix what it cannot
     Doctor,
@@ -210,6 +212,7 @@ pub fn main() -> ExitCode {
         Commands::Annotate(args) => marks::annotate(args, &output).map(i32::from),
         Commands::Mark(args) => marks::mark(args, &output).map(i32::from),
         Commands::Tag(args) => marks::tag(args, &output).map(i32::from),
+        Commands::Delete(args) => delete::delete(args, &output).map(i32::from),
         Commands::Calibrate(args) => calibrate::calibrate(*args, &output).map(i32::from),
         Commands::Doctor => doctor::doctor(&output).map(i32::from),
         Commands::Completions { shell } => {

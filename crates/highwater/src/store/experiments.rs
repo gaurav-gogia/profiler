@@ -39,8 +39,10 @@ fn known<T>(value: Option<T>) -> rusqlite::Result<T> {
 impl Store {
     pub fn start_experiment(&mut self, e: &Experiment) -> Result<i64> {
         self.db.execute(
-            "INSERT INTO experiments (name, directory, file_text, ordering, seed, reboot, plan, started_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            "INSERT INTO experiments (id, name, directory, file_text, ordering, seed, reboot, plan, started_at)
+             VALUES (max(coalesce((SELECT max(id) FROM experiments), 0),
+                         coalesce((SELECT max(experiment_id) FROM deleted_runs), 0)) + 1,
+                     ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 e.name,
                 e.directory,
@@ -199,6 +201,22 @@ mod tests {
         assert_eq!(store.latest_experiment("x").unwrap(), Some((2, second)));
         // The seed belongs to a random order and to no other.
         assert!(store.start_experiment(&Experiment { seed: None, ..experiment("z") }).is_err());
+    }
+
+    #[test]
+    fn an_experiment_goes_with_its_last_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::create_or_open(&dir.path().join("s.db")).unwrap();
+        for name in ["x", "y"] {
+            let id = store.start_experiment(&experiment(name)).unwrap();
+            store.insert(&mut run(id, 1, 0, "1")).unwrap();
+            store.insert(&mut run(id, 2, 0, "2")).unwrap();
+        }
+        assert_eq!(store.delete(&[2], "t").unwrap(), 0);
+        assert_eq!(store.attempts(1).unwrap().len(), 1, "the position can be measured again");
+        assert_eq!(store.delete(&[3, 4], "t").unwrap(), 1);
+        assert_eq!(store.latest_experiment("y").unwrap(), None);
+        assert_eq!(store.start_experiment(&experiment("z")).unwrap(), 3, "the number of y is not used again");
     }
 
     #[test]

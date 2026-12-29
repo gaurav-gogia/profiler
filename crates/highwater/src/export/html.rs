@@ -4,7 +4,7 @@ use crate::chart::{Chart, Charts};
 use crate::markup::{Attribute, Markup};
 use crate::metrics::{self as m, Def, Quality};
 use crate::record::RunRecord;
-use crate::report::{Dataset, tables};
+use crate::report::{Dataset, processes, tables};
 use crate::stats::compare::Correction;
 use crate::ui::overview::{change_cells, explanations};
 use crate::ui::report::{exit_text, growth_text, size_text};
@@ -208,6 +208,9 @@ impl Page<'_> {
         }
         if !self.charts.over_time.is_empty() {
             add("over-time", "Over time", Box::new(|m| self.over_time(m)));
+        }
+        if let [run] = self.runs {
+            add("processes", "Processes", Box::new(|m| self.processes(m, run)));
         }
         if !self.charts.order.is_empty() {
             let draw = |m: &mut Markup| self.charts.order.iter().for_each(|c| figure(m, c));
@@ -438,6 +441,87 @@ impl Page<'_> {
         let text = "The lines keep the smallest and the largest value of each stretch. For every sample, use \
                     highwater export -f csv --table samples.";
         m.tag("p").set("class", "dim").text(text);
+    }
+
+    fn processes(&self, m: &mut Markup, run: &RunRecord) {
+        let Some(list) = &run.processes else {
+            return m.tag("p").text("The processes of this run were not recorded.");
+        };
+        if let Some(chart) = &self.charts.processes {
+            figure(m, chart);
+        }
+        let time =
+            |ns: Option<u64>| ns.map_or(NOT_MEASURED.into(), |ns| Cell::Value(ns as f64, units::duration(ns as f64)));
+        let bytes = |b: Option<u64>| b.map_or(NOT_MEASURED.into(), |b| Cell::Value(b as f64, units::bytes(b as f64)));
+        let share = |ns: Option<f64>| match ns.and_then(|ns| processes::share(run, ns)) {
+            Some(share) => Cell::Value(share, format!("{share:.1} %")),
+            None => "-".into(),
+        };
+        let columns = [
+            ("Name", Kind::Long),
+            ("Processes", Kind::Number),
+            ("CPU time", Kind::Number),
+            ("Share", Kind::Number),
+            ("RSS peak of the largest", Kind::Number),
+            ("Read", Kind::Number),
+            ("Written", Kind::Number),
+        ];
+        let mut table = Table::new("Processes with the same name together", &columns);
+        for n in processes::by_name(list) {
+            table.rows.push(vec![
+                processes::shown_name(&n.name).into(),
+                units::count(n.count as f64).into(),
+                time(n.cpu_ns),
+                share(n.cpu_ns.map(|ns| ns as f64)),
+                bytes(n.rss_peak),
+                bytes(n.read_bytes),
+                bytes(n.written_bytes),
+            ]);
+        }
+        let rest = processes::not_attributed(run);
+        let mut row: Vec<Cell> = vec!["(not attributed)".into(), "-".into()];
+        row.push(rest.map_or(NOT_MEASURED.into(), |ns| Cell::Value(ns, units::duration(ns))));
+        row.extend([share(rest), "-".into(), "-".into(), "-".into()]);
+        table.rows.push(row);
+        table.write(m);
+        let quality = processes::caveat(list)
+            .map_or_else(|| format!("These values are {}.", list.quality.as_str()), String::from);
+        let text = format!(
+            "The CPU time of a process does not include its children. {quality} Not attributed is the part of the \
+             CPU time of the run that no process in the list accounts for."
+        );
+        m.tag("p").set("class", "dim").text(text);
+
+        folded(m, "Every process", |m| {
+            let columns = [
+                ("Number", Kind::Number),
+                ("Name", Kind::Long),
+                ("Parent", Kind::Number),
+                ("Process ID", Kind::Number),
+                ("Start", Kind::Number),
+                ("End", Kind::Number),
+                ("CPU time", Kind::Number),
+                ("RSS peak", Kind::Number),
+                ("Read", Kind::Number),
+                ("Written", Kind::Number),
+            ];
+            let mut table = Table::new("Every process, parents before their children", &columns);
+            for (i, p) in list.processes.iter().enumerate() {
+                table.rows.push(vec![
+                    i.to_string().into(),
+                    processes::shown_name(&p.name).into(),
+                    p.parent.map_or("-".into(), |parent| parent.to_string()).into(),
+                    p.pid.to_string().into(),
+                    time(Some(p.first_ns)),
+                    time(Some(p.last_ns)),
+                    time(p.cpu_ns),
+                    bytes(p.rss_peak),
+                    bytes(p.read_bytes),
+                    bytes(p.written_bytes),
+                ]);
+            }
+            table.write(m);
+        });
     }
 
     fn checks(&self, m: &mut Markup) {
@@ -705,6 +789,22 @@ mod tests {
             1
         );
         assert!(document.descendants().any(|n| n.text() == Some(EVIL)));
+    }
+
+    #[test]
+    fn a_report_about_one_run_shows_its_processes() {
+        let mut run = processes::tests::build();
+        run.processes.as_mut().unwrap().processes[1].name = "<script>alert(1)</script>".into();
+        let runs = [run];
+        let html = page(&runs, &dataset(&runs), "Build");
+        let document = parse(&html);
+        assert!(document.descendants().all(|n| n.tag_name().name() != "script"));
+        for part in ["#processes", "Processes over time", "(not attributed)", "15.0 % of the CPU time", "are sampled:"]
+        {
+            assert!(html.contains(part), "{part}\n{html}");
+        }
+        let runs = [RunRecord { processes: None, ..processes::tests::build() }];
+        assert!(page(&runs, &dataset(&runs), "Old").contains("The processes of this run were not recorded."));
     }
 
     #[test]

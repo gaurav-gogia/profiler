@@ -83,18 +83,22 @@ fn ns(t: FILETIME) -> u64 {
 type Times = unsafe extern "system" fn(HANDLE, *mut FILETIME, *mut FILETIME, *mut FILETIME, *mut FILETIME) -> i32;
 
 /// User and system time from the coarse clock.
-fn ticks(call: Times, of: HANDLE) -> u64 {
+fn ticks(call: Times, of: HANDLE) -> Option<u64> {
     let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
     let (mut created, mut ended, mut kernel, mut user) = (zero, zero, zero, zero);
     // SAFETY: all four out-pointers are valid.
-    unsafe { call(of, &mut created, &mut ended, &mut kernel, &mut user) };
-    ns(kernel) + ns(user)
+    let ok = unsafe { call(of, &mut created, &mut ended, &mut kernel, &mut user) };
+    (ok != 0).then(|| ns(kernel) + ns(user))
+}
+
+pub fn coarse_cpu_ns(process: HANDLE) -> Option<u64> {
+    ticks(GetProcessTimes, process)
 }
 
 pub fn process_cpu_ns() -> u64 {
     // SAFETY: returns a pseudo handle, always valid.
     let me = unsafe { GetCurrentProcess() };
-    cycles_to_ns(process_cycles(me)).unwrap_or_else(|| ticks(GetProcessTimes, me))
+    cycles_to_ns(process_cycles(me)).or_else(|| coarse_cpu_ns(me)).unwrap_or(0)
 }
 
 pub fn thread_cpu_ns() -> u64 {
@@ -103,5 +107,5 @@ pub fn thread_cpu_ns() -> u64 {
     let mut cycles = 0;
     // SAFETY: `cycles` is a valid out-pointer.
     unsafe { QueryThreadCycleTime(me, &mut cycles) };
-    cycles_to_ns(cycles).unwrap_or_else(|| ticks(GetThreadTimes, me))
+    cycles_to_ns(cycles).or_else(|| ticks(GetThreadTimes, me)).unwrap_or(0)
 }

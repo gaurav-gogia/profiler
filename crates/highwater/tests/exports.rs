@@ -52,7 +52,7 @@ fn every_json_document_follows_the_schema() {
 
     let all = lab.json(&["--samples", "--by", "label", "--baseline", "short"]);
     assert_valid(&validator, &all);
-    assert_valid(&validator, &lab.json(&["--redact", "--by", "command"]));
+    assert_valid(&validator, &lab.json(&["--redact", "--by", "command", "--processes"]));
     assert_valid(&validator, &lab.json(&[]));
     assert_valid(&validator, &parsed(&lab.call(&["compare", "short", "long", "--json", "-"])));
     let program = common::binary("hw-workloads");
@@ -97,6 +97,42 @@ fn several_candidates_are_compared_in_one_command() {
     let plain = parsed(&lab.call(&[&plain[..], &options].concat()));
     let long = &plain["statistics"]["comparisons"][0];
     assert_eq!(long["p_corrected"], long["p"]);
+}
+
+#[test]
+fn a_ci_job_can_tell_worse_from_unclear() {
+    let lab = two_configurations();
+    lab.run(&["-q", "-n", "2", "-l", "few"], &["sleep", "20"]);
+    let validator = jsonschema::validator_for(&strict_schema(&lab)).unwrap();
+    let check = |args: &[&str]| {
+        let out = lab.try_call(&[&["compare"], args].concat());
+        let errors = error(&out);
+        (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap(), errors)
+    };
+    // 'long' takes about six times as long as 'short'.
+    for (args, code, word) in [
+        (&["short", "long", "--fail-on", "time.wall:50"][..], 1, "worse: "),
+        (&["long", "short", "--fail-on", "time.wall:50"], 0, "not worse: "),
+        (&["short", "long", "--fail-on", "time.wall:100000"], 0, "not worse: "),
+        (&["short", "few", "--fail-on", "time.wall:50"], 3, "unclear: "),
+        // The worst outcome decides.
+        (&["short", "few", "long", "--fail-on", "time.wall:50"], 1, "unclear: "),
+        (&["short", "long"], 0, ""),
+    ] {
+        let (found, text, errors) = check(args);
+        assert_eq!(found, code, "{args:?}: {text}{errors}");
+        assert_eq!(text.contains("Regression check"), !word.is_empty(), "{text}");
+        assert!(text.contains(word), "{args:?}: {text}");
+    }
+
+    let (code, text, _) = check(&["short", "long", "--fail-on", "time.wall:50", "--json", "-"]);
+    let document = parsed(&text);
+    assert_valid(&validator, &document);
+    let gate = &document["statistics"]["gate"][0];
+    assert_eq!((code, &gate["metric"], &gate["outcome"]), (1, &json!("time.wall"), &json!("worse")));
+    assert_eq!((&gate["candidate"], &gate["limit_pct"]), (&json!(1), &json!(50.0)));
+    let (code, _, errors) = check(&["short", "long", "--fail-on", "time.wal:5"]);
+    assert!(code == 2 && errors.contains("did you mean time.wall?"), "{errors}");
 }
 
 #[test]

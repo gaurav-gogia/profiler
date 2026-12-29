@@ -67,7 +67,7 @@ pub struct Evidence {
     /// Every value on both sides is the same, so there is nothing to test.
     pub constant: bool,
     /// The smallest p-value that this many runs can give.
-    smallest_p: f64,
+    pub(super) smallest_p: f64,
     /// Below zero if the values got smaller.
     shift: f64,
 }

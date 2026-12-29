@@ -267,6 +267,9 @@ pub fn checks(d: &Dataset, runs: &[RunRecord]) -> Table {
             let reason = mark.reason.as_ref().map(|r| format!(": {r}")).unwrap_or_default();
             table.rows.push(vec!["run".into(), r.id.into(), format!("marked {}{reason}", mark.mark.as_str()).into()]);
         }
+        if let Some(text) = super::processes::gaps(r) {
+            table.rows.push(vec!["processes".into(), r.id.into(), text.into()]);
+        }
     }
     for e in &d.excluded {
         let text = format!("left out of the statistics: {}", e.reason);
@@ -325,6 +328,43 @@ pub fn samples(runs: &[RunRecord]) -> Table {
                 slow.map(|s| s.rss).into(),
                 slow.and_then(|s| s.rchar).into(),
                 slow.and_then(|s| s.wchar).into(),
+            ]);
+        }
+    }
+    table
+}
+
+/// One row per process, parents before their children.
+pub fn processes(runs: &[RunRecord]) -> Table {
+    let mut table = Table::new([
+        "run",
+        "seq",
+        "parent_seq",
+        "pid",
+        "name",
+        "first_ns",
+        "last_ns",
+        "cpu_ns",
+        "rss_peak_bytes",
+        "read_bytes",
+        "written_bytes",
+        "quality",
+    ]);
+    for (r, list) in runs.iter().filter_map(|r| Some((r, r.processes.as_ref()?))) {
+        for (seq, p) in list.processes.iter().enumerate() {
+            table.rows.push(vec![
+                r.id.into(),
+                seq.into(),
+                p.parent.into(),
+                u64::from(p.pid).into(),
+                p.name.as_str().into(),
+                p.first_ns.into(),
+                p.last_ns.into(),
+                p.cpu_ns.into(),
+                p.rss_peak.into(),
+                p.read_bytes.into(),
+                p.written_bytes.into(),
+                list.quality.as_str().into(),
             ]);
         }
     }

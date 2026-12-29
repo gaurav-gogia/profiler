@@ -118,6 +118,7 @@ highwater run --json result.json -- ./program
 | `annotate`    | Add notes to stored runs                                  |
 | `mark`        | Mark runs as faulty or stale                              |
 | `tag`         | Add tags to stored runs or remove them                    |
+| `delete`      | Delete stored runs, or only their time series             |
 | `calibrate`   | Find a sampling interval for a program on this machine    |
 | `doctor`      | Check what this machine can measure                       |
 | `completions` | Print a completion script for a shell                     |
@@ -171,6 +172,25 @@ Level 1 needs an eighth of the time and writes a file that is 30 % larger.
 
 `compare --by label --baseline level-6` does the same for all stored labels.
 [Methodology](docs/methodology.md#statistics) has the methods and their limits.
+
+**In a CI job,** `--fail-on` turns the comparison into a check. This one fails if
+the wall time got worse by more than 5 %:
+
+```console
+$ highwater compare old new --fail-on time.wall:5
+...
+ Regression check
+ ✘ worse: wall time of new, change +29.4 to +82.2 %; the limit is 5 % more
+```
+
+| Exit code | Meaning                                                             |
+| --------- | ------------------------------------------------------------------- |
+| 0         | Not worse by more than the limit                                    |
+| 1         | Worse by more than the limit                                        |
+| 3         | Unclear: the runs show neither. More runs or a larger limit help    |
+
+Measure both versions on the same machine and in the same job. A result from
+last week or from another machine is not a fair baseline.
 
 ## Run an experiment
 
@@ -242,6 +262,32 @@ only the difference counts as growth, so use `--prepare` to remove it first.
 [Metrics](docs/metrics.md#sizes-of-inputs-and-outputs) explains how sparse files,
 links and unreadable folders are counted.
 
+## See what each process did
+
+If a program starts others, the report has a line for each program name. This is
+a script that compiles SQLite twice with `gcc`:
+
+```console
+ Processes         Count        CPU   Share  Largest RSS        Read    Written
+ cc1                   5   19.090 s  94.9 %   342.06 MiB   20.76 MiB  10.00 MiB
+ as                    2  720.00 ms   3.6 %    32.59 MiB   10.02 MiB        0 B
+ collect2              1   20.00 ms   0.1 %     2.22 MiB    6.98 KiB        0 B
+ ...
+ (not attributed)      -  291.99 ms   1.5 %            -           -          -
+```
+
+`highwater show last --processes` lists every process as a tree with its start
+and end, and `highwater report last` draws them over time. The part of the total
+that no process accounts for is always shown as **not attributed**.
+
+On Windows these numbers are complete. On Linux and macOS they come from
+samples, so short processes can be missing and values can be too low, such as the
+`0 B` above. The totals of the run are not affected.
+[Metrics](docs/metrics.md#single-processes) has the details.
+
+Only the names of processes are stored, never the arguments of the programs that
+yours starts. `--no-processes` stores no names either.
+
 ## Share the results
 
 To show the results to other people, write a report:
@@ -268,6 +314,7 @@ highwater export --program xz --by label --baseline level-6 --samples -f xlsx -o
 | `Charts`              | Medians with intervals, time against size, and with `--samples` CPU and memory over time |
 | `Runs`, `Quality`     | Every run, and the source of every value                                            |
 | `Sizes`, `Samples`    | Declared paths and time series, if there are any                                    |
+| `Processes`           | Every process of every run, with `--processes`                                      |
 | `Checks`              | Warnings, and the runs that were left out with the reason                           |
 | `Definitions`         | What each metric means                                                              |
 | `Methods`             | How the numbers were made, as text for a paper                                      |
@@ -275,7 +322,7 @@ highwater export --program xz --by label --baseline level-6 --samples -f xlsx -o
 The charts are normal Excel charts that you can edit. For R, pandas and scripts:
 
 ```sh
-highwater export -f csv --table metrics -o metrics.csv        # one value per row; also samples, sizes, summary
+highwater export -f csv --table metrics -o metrics.csv        # one value per row; also samples, processes, sizes, summary
 highwater export -f json --by label --baseline level-6 -o xz.json
 highwater export --print-schema                               # describes the JSON format
 ```
@@ -327,7 +374,20 @@ $ highwater list --by command
 ```
 
 The same filters work for `list`, `show`, `compare`, `report`, `export`, `mark`,
-`tag` and `annotate`, for example `--program`, `--since`, `--exit failed` or `--boot first`.
+`tag`, `annotate` and `delete`, for example `--program`, `--since`, `--exit failed` or `--boot first`.
+
+**Delete only what nobody needs.** Deleted runs cannot be restored, so `delete`
+shows them and asks for their number first. In a script, `--yes` replaces the
+question:
+
+```sh
+highwater delete --label test --dry-run         # look first
+highwater delete --label test
+highwater delete --until 2026-01-01 --samples-only    # keep the metrics, drop the time series
+```
+
+Comparisons say if runs of the same series were deleted. To leave runs out of the
+statistics, use `mark` instead.
 
 ## Reading the report
 
@@ -356,7 +416,7 @@ defines every value.
 | Processes left over | Killed when the program exits. Change this with `--orphans wait` or `--orphans leave`                                                                        |
 | Upgrades            | The first command of a new version upgrades an older store and keeps the original, for example as `highwater.db.v1.bak`                                      |
 | Permissions         | Never asks for administrator rights and never clears caches. Use `--prepare` to run your own command before each run                                         |
-| Privacy             | Nothing is sent anywhere. Program arguments and the text of benchmark files are stored. For `--env`, the names are stored but not the values                                                 |
+| Privacy             | Nothing is sent anywhere. Program arguments, names of processes and the text of benchmark files are stored. For `--env`, the names are stored but not the values                             |
 
 ## Platforms
 
@@ -368,6 +428,7 @@ defines every value.
 | Thread peak             | Exact with cgroups, otherwise sampled                      | Sampled                             | Sampled                                                |
 | Read and write calls    | Exact                                                      | Exact                               | Not available                                          |
 | Storage IO              | Exact                                                      | Not available                       | Estimated                                              |
+| Single processes        | Sampled                                                    | Exact                               | Sampled                                                |
 | Context switches        | Exact                                                      | Not available                       | Exact                                                  |
 | Tested on               | Ubuntu 24.04 and Fedora 40, in virtual machines            | Windows 11, build 26300             | GitHub Actions only                                    |
 

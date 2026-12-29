@@ -4,6 +4,7 @@ use super::{charts, units};
 use crate::metrics::{self as m, Metric, Quality};
 use crate::platform::Exit;
 use crate::record::RunRecord;
+use crate::report::processes;
 use crate::report::series::{self, Series};
 use crate::sizes::{PathSizes, Size, State};
 use crate::stats::series::window_rates;
@@ -84,6 +85,12 @@ pub fn growth_text(p: &PathSizes) -> String {
         (Some(a), Some(b)) => format!("-{}", units::bytes((a - b) as f64)),
         _ => "n/a".into(),
     }
+}
+
+const NOT_KNOWN: &str = "n/a";
+
+fn known(value: Option<u64>, show: fn(f64) -> String) -> String {
+    value.map_or(NOT_KNOWN.into(), |v| show(v as f64))
 }
 
 impl Report<'_> {
@@ -179,6 +186,7 @@ impl Report<'_> {
         writeln!(w)?;
         self.table(w, layout)?;
         self.sizes(w, layout)?;
+        self.processes(w, layout)?;
 
         if width >= 70 && self.0.samples.len() >= 8 {
             self.sparklines(w, layout)?;
@@ -284,6 +292,94 @@ impl Report<'_> {
         writeln!(w)
     }
 
+    /// One line per name of the busiest processes, if there is more to see than the main process.
+    fn processes(&self, w: &mut impl Write, layout: Layout) -> io::Result<()> {
+        const MOST_NAMES: usize = 5;
+        let run = self.0;
+        let Some(list) = &run.processes else { return Ok(()) };
+        let gaps = processes::gaps(run);
+        if list.processes.len() < 2 && gaps.is_none() {
+            return Ok(());
+        }
+        let percent = |ns: f64| processes::share(run, ns).map_or("-".into(), |share| format!("{share:.1} %"));
+        let names = processes::by_name(list);
+        let mut rows: Vec<Vec<String>> = names
+            .iter()
+            .take(MOST_NAMES)
+            .map(|n| {
+                vec![
+                    fit(&processes::shown_name(&n.name), 24),
+                    units::count(n.count as f64),
+                    known(n.cpu_ns, units::duration),
+                    n.cpu_ns.map_or(NOT_KNOWN.into(), |ns| percent(ns as f64)),
+                    known(n.rss_peak, units::bytes),
+                    known(n.read_bytes, units::bytes),
+                    known(n.written_bytes, units::bytes),
+                ]
+            })
+            .collect();
+        let row = |name: String, count: String, cpu_ns: Option<f64>| {
+            let cpu = cpu_ns.map_or(NOT_KNOWN.into(), units::duration);
+            let mut row = vec![name, count, cpu, cpu_ns.map_or(NOT_KNOWN.into(), percent)];
+            row.resize(7, "-".into());
+            row
+        };
+        if let Some(rest) = names.get(MOST_NAMES..).filter(|rest| !rest.is_empty()) {
+            let cpu: Option<u64> = rest.iter().map(|n| n.cpu_ns).sum();
+            let count: usize = rest.iter().map(|n| n.count).sum();
+            let names = if rest.len() == 1 { "name" } else { "names" };
+            let name = format!("{} more {names}", rest.len());
+            rows.push(row(name, units::count(count as f64), cpu.map(|ns| ns as f64)));
+        }
+        rows.push(row("(not attributed)".into(), "-".into(), processes::not_attributed(run)));
+
+        let mut header = vec!["Processes", "Count", "CPU", "Share", "Largest RSS", "Read", "Written"];
+        let columns = match layout.width {
+            0..70 => 4,
+            70..96 => 5,
+            _ => 7,
+        };
+        header.truncate(columns);
+        rows.iter_mut().for_each(|r| r.truncate(columns));
+        super::overview::aligned(w, &header, &rows, 1, layout.width)?;
+        let notes = processes::caveat(list).into_iter().chain(gaps.as_deref());
+        for line in notes.flat_map(|text| wrap(text, layout.width.saturating_sub(2))) {
+            writeln!(w, " {}", paint(theme::DIM, line))?;
+        }
+        writeln!(w)
+    }
+
+    /// Every process, children below their parents.
+    pub fn write_processes(&self, w: &mut impl Write, layout: Layout) -> io::Result<()> {
+        /// Deeper trees are drawn as if they were this deep.
+        const DEEPEST: usize = 8;
+        let Some(list) = &self.0.processes else {
+            return writeln!(w, " the processes of this run were not recorded\n");
+        };
+        let time = |ns: u64| units::duration(ns as f64);
+        let depths = processes::depths(list);
+        let rows: Vec<Vec<String>> = list
+            .processes
+            .iter()
+            .zip(depths)
+            .map(|(p, depth)| {
+                vec![
+                    fit(&format!("{}{}", "  ".repeat(depth.min(DEEPEST)), processes::shown_name(&p.name)), 36),
+                    p.pid.to_string(),
+                    known(p.cpu_ns, units::duration),
+                    time(p.first_ns),
+                    time(p.last_ns),
+                    known(p.rss_peak, units::bytes),
+                    known(p.read_bytes, units::bytes),
+                    known(p.written_bytes, units::bytes),
+                ]
+            })
+            .collect();
+        let header = ["Process", "PID", "CPU", "Start", "End", "RSS peak", "Read", "Written"];
+        super::overview::aligned(w, &header, &rows, 1, layout.width)?;
+        writeln!(w)
+    }
+
     fn sparklines(&self, w: &mut impl Write, layout: Layout) -> io::Result<()> {
         let room = (layout.width - 16) / 2;
         let cpu: Vec<_> = self.0.samples.iter().map(|s| (s.t_ns, s.cpu_us as f64)).collect();
@@ -312,7 +408,8 @@ impl Report<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::platform::Sample;
+    use crate::platform::{ProcessList, Sample};
+    use crate::report::processes::tests::process;
     use crate::sizes::Role;
     use crate::ui::theme::{ASCII, UNICODE};
 
@@ -349,8 +446,46 @@ mod tests {
             ],
             samples: samples.collect(),
             sizes: sizes(),
+            processes: Some(processes()),
             ..Default::default()
         }
+    }
+
+    fn processes() -> ProcessList {
+        let mut list = crate::report::processes::tests::build().processes.unwrap();
+        for i in 0..8usize {
+            list.processes.push(process(&format!("a rather long name of a program {i}"), Some(3 + i), 1 + i as u64));
+        }
+        list.processes[2].name = "\u{1b}[31mred\u{7}".into();
+        ProcessList { unlisted: 12, ..list }
+    }
+
+    #[test]
+    fn processes_are_summed_by_name_and_drawn_as_a_tree() {
+        let layout = Layout { width: 120, glyphs: UNICODE, verbose: false };
+        let mut run = crate::report::processes::tests::build();
+        let draw = |run: &RunRecord| {
+            let mut out = Vec::new();
+            Report(run).write(&mut out, layout).unwrap();
+            Report(run).write_processes(&mut out, layout).unwrap();
+            anstream::adapter::strip_bytes(&out).to_string()
+        };
+        let words = |text: &str, start: &str| {
+            let line = text.lines().find(|l| l.starts_with(start)).unwrap_or_else(|| panic!("{start}\n{text}"));
+            line.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        let text = draw(&run);
+        assert_eq!(words(&text, " cc "), "cc 2 800 ns 80.0 % 500.00 KiB 14 B 2 B");
+        assert_eq!(words(&text, " (not attributed)"), "(not attributed) - 150 ns 15.0 % - - -");
+        assert!(words(&text, "     as ").starts_with("as 140 40 ns 1.00 ms 900.00 ms"), "{text}");
+        assert!(text.contains("These values are sampled:"), "{text}");
+        run.processes.as_mut().unwrap().quality = Quality::Exact;
+        assert!(!draw(&run).contains("sampled:"), "exact values need no excuse");
+        // One process that explains everything needs no table.
+        let list = run.processes.as_mut().unwrap();
+        list.processes.truncate(1);
+        list.processes[0].cpu_ns = Some(1000);
+        assert!(!draw(&run).contains("attributed"));
     }
 
     fn sizes() -> Vec<PathSizes> {
@@ -387,6 +522,7 @@ mod tests {
     fn draw(layout: Layout) -> String {
         let mut out = Vec::new();
         Report(&run()).write_with_charts(&mut out, layout).unwrap();
+        Report(&run()).write_processes(&mut out, layout).unwrap();
         anstream::adapter::strip_bytes(&out).to_string()
     }
 

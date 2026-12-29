@@ -4,8 +4,8 @@ use super::monotonic_ns;
 use super::tree::{Tree, TreeSource, lock};
 use crate::platform::unix::{Signals, in_foreground, reap, signals, take_byte};
 use crate::platform::{
-    Context, Error, Event, Exit, FinalCounters, IoTotals, LaunchSpec, OrphanPolicy, SampleSource, Sources, Started,
-    Target, TreeSignal, Usage,
+    Context, Error, Event, Exit, FinalCounters, IoTotals, LaunchSpec, OrphanPolicy, ProcessList, SampleSource, Sources,
+    Started, Target, TreeSignal, Usage,
 };
 use std::io;
 use std::os::fd::AsRawFd;
@@ -60,7 +60,7 @@ pub fn launch(spec: LaunchSpec) -> Result<Box<dyn Target>, Error> {
     Ok(Box::new(MacTarget {
         command,
         program,
-        tree: Arc::new(Mutex::new(Tree::new(queue.clone()))),
+        tree: Arc::new(Mutex::new(Tree::new(queue.clone(), spec.processes))),
         queue,
         signals,
         pid: None,
@@ -281,6 +281,10 @@ impl Target for MacTarget {
             left_running: alive > 0,
             ..FinalCounters::default()
         })
+    }
+
+    fn processes(&mut self, _sampled: Option<ProcessList>, exit_ns: u64) -> Option<ProcessList> {
+        lock(&self.tree).recorded(exit_ns)
     }
 }
 

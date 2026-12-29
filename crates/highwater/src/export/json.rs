@@ -3,8 +3,10 @@
 use crate::experiment::{Order, Reboot};
 use crate::host::Host;
 use crate::metrics::{Metric, Quality, Unit};
-use crate::platform::{Exit, Sample};
+use crate::platform::{Exit, ProcessUsage, Sample};
 use crate::record::{Mark, RunRecord};
+use crate::report::gate::Checked;
+use crate::report::processes::not_attributed;
 use crate::report::{Compared, Dataset, Group, GroupMetric};
 use crate::sizes::PathSizes;
 use serde::Serialize;
@@ -55,6 +57,47 @@ struct Run<'a> {
     warnings: &'a [String],
     #[serde(skip_serializing_if = "Option::is_none")]
     samples: Option<Vec<JsonSample>>,
+    /// Absent if they were not recorded or not asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    processes: Option<JsonProcesses<'a>>,
+}
+
+#[derive(Serialize)]
+struct JsonProcesses<'a> {
+    quality: Quality,
+    /// Processes that are missing from the list.
+    unlisted: u64,
+    /// CPU time of the run that belongs to no process in the list.
+    not_attributed_cpu_ns: Option<f64>,
+    list: Vec<JsonProcess<'a>>,
+}
+
+#[derive(Serialize)]
+struct JsonProcess<'a> {
+    pid: u32,
+    /// Position in the list, always before the process itself.
+    parent: Option<usize>,
+    name: &'a str,
+    first_ns: u64,
+    last_ns: u64,
+    cpu_ns: Option<u64>,
+    rss_peak_bytes: Option<u64>,
+    read_bytes: Option<u64>,
+    written_bytes: Option<u64>,
+}
+
+fn process(p: &ProcessUsage) -> JsonProcess<'_> {
+    JsonProcess {
+        pid: p.pid,
+        parent: p.parent,
+        name: &p.name,
+        first_ns: p.first_ns,
+        last_ns: p.last_ns,
+        cpu_ns: p.cpu_ns,
+        rss_peak_bytes: p.rss_peak,
+        read_bytes: p.read_bytes,
+        written_bytes: p.written_bytes,
+    }
 }
 
 #[derive(Serialize)]
@@ -180,6 +223,12 @@ fn view(r: &RunRecord, with_samples: bool) -> Run<'_> {
         metrics: &r.metrics,
         warnings: &r.warnings,
         samples: with_samples.then(|| r.samples.iter().map(sample).collect()),
+        processes: r.processes.as_ref().map(|p| JsonProcesses {
+            quality: p.quality,
+            unlisted: p.unlisted,
+            not_attributed_cpu_ns: not_attributed(r),
+            list: p.processes.iter().map(process).collect(),
+        }),
     }
 }
 
@@ -197,6 +246,20 @@ struct Statistics<'a> {
     checks: Vec<JsonCheck<'a>>,
     excluded: Vec<JsonExcluded<'a>>,
     methods: &'a [String],
+    /// Absent if no limit was given.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    gate: Vec<JsonGate>,
+}
+
+#[derive(Serialize)]
+struct JsonGate {
+    metric: &'static str,
+    /// Position in `groups`.
+    candidate: usize,
+    limit_pct: f64,
+    /// The bad direction.
+    worse_if: &'static str,
+    outcome: &'static str,
 }
 
 #[derive(Serialize)]
@@ -305,6 +368,7 @@ fn statistics(d: &Dataset) -> Statistics<'_> {
         checks: d.checks.iter().map(|c| JsonCheck { group: c.group, text: &c.text }).collect(),
         excluded: d.excluded.iter().map(|e| JsonExcluded { run: e.run, reason: &e.reason }).collect(),
         methods: &d.methods,
+        gate: Vec::new(),
     }
 }
 
@@ -326,8 +390,16 @@ pub fn many(runs: &[RunRecord], data: Option<&Dataset>, with_samples: bool) -> s
 }
 
 /// A comparison without the runs it is made of.
-pub fn compared(data: &Dataset) -> serde_json::Result<Vec<u8>> {
-    pretty(&Compact { schema_version: SCHEMA_VERSION, statistics: statistics(data) })
+pub fn compared(data: &Dataset, checked: &[Checked]) -> serde_json::Result<Vec<u8>> {
+    let gate = |c: &Checked| JsonGate {
+        metric: c.limit.def.id,
+        candidate: c.candidate,
+        limit_pct: c.limit.percent,
+        worse_if: if c.limit.def.more_is_better() { "lower" } else { "higher" },
+        outcome: c.outcome.as_str(),
+    };
+    let statistics = Statistics { gate: checked.iter().map(gate).collect(), ..statistics(data) };
+    pretty(&Compact { schema_version: SCHEMA_VERSION, statistics })
 }
 
 /// The JSON Schema of every document above.

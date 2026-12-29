@@ -3,7 +3,7 @@ use crate::boot::Boot;
 use crate::experiment::{Factor, Place};
 use crate::host::Host;
 use crate::metrics::{Def, Metric};
-use crate::platform::{Exit, Sample};
+use crate::platform::{Exit, ProcessList, Sample};
 use crate::sizes::{self, PathSizes, Role};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -61,6 +61,8 @@ pub struct RunRecord {
     pub id: Option<i64>,
     /// Shared by all repetitions started by one command.
     pub group: Option<i64>,
+    /// Runs of the group that are no longer in the store.
+    pub deleted_in_group: u64,
     pub warmup: bool,
     pub label: Option<String>,
     pub tags: Vec<String>,
@@ -97,6 +99,8 @@ pub struct RunRecord {
     pub warnings: Vec<String>,
     /// Times are relative to the start of the run.
     pub samples: Vec<Sample>,
+    /// `None` if they were not recorded.
+    pub processes: Option<ProcessList>,
 }
 
 impl RunRecord {

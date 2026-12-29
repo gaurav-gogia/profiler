@@ -320,6 +320,7 @@ fn job(file: &Benchmark, configuration: &Configuration, output: &Output) -> Job 
         },
         paths: configuration.paths.clone(),
         keep_samples: true,
+        processes: true,
         live: (!output.quiet && terminal_is_free(&file.stdout, &file.stderr)).then_some(output.glyphs),
     }
 }

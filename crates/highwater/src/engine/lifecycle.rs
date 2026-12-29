@@ -4,8 +4,8 @@ use super::sampler::Sampler;
 use super::summary::{Inputs, summarize};
 use crate::metrics::Metric;
 use crate::platform::{
-    Context, Error, Event, Exit, LaunchSpec, OrphanPolicy, Sample, TreeSignal, launch, monotonic_ns, online_cpus,
-    process_cpu_ns, process_rss_peak,
+    Context, Error, Event, Exit, LaunchSpec, OrphanPolicy, ProcessList, Sample, TreeSignal, launch, monotonic_ns,
+    online_cpus, process_cpu_ns, process_rss_peak,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -28,6 +28,8 @@ pub struct RunOutcome {
     pub warnings: Vec<String>,
     /// Times are relative to the start of the run.
     pub samples: Vec<Sample>,
+    /// Times are relative to the start of the run here too.
+    pub processes: Option<ProcessList>,
 }
 
 pub fn run(spec: LaunchSpec, config: &RunConfig, live: Option<std::sync::Arc<Live>>) -> Result<RunOutcome, Error> {
@@ -73,6 +75,11 @@ pub fn run(spec: LaunchSpec, config: &RunConfig, live: Option<std::sync::Arc<Liv
     let profiler_cpu_ns = process_cpu_ns() - cpu_before;
     let recording = sampler.stop().ok_or_else(|| Error::Internal("the sampling thread panicked".into()))?;
 
+    let start = started.before_spawn_ns;
+    let mut processes = target.processes(recording.processes, exit_ns);
+    if let Some(list) = &mut processes {
+        list.relative_to(start);
+    }
     let mut warnings = target.warnings();
     let metrics = summarize(
         &Inputs {
@@ -97,8 +104,8 @@ pub fn run(spec: LaunchSpec, config: &RunConfig, live: Option<std::sync::Arc<Liv
         partial,
         metrics,
         warnings,
+        processes,
         samples: {
-            let start = started.before_spawn_ns;
             let running = recording.samples.into_iter().filter(|s| s.t_ns >= start);
             running.map(|s| Sample { t_ns: s.t_ns - start, ..s }).collect()
         },

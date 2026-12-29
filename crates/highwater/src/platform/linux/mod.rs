@@ -1,6 +1,7 @@
 //! Linux backend: cgroup v2 for the tree, a shim for exact exit accounting, `/proc` as fallback.
 pub mod cgroup;
 pub mod parse;
+mod processes;
 pub mod procfs;
 pub mod shim;
 mod target;
@@ -18,6 +19,11 @@ fn clock_ns(id: ClockId) -> u64 {
 
 pub fn monotonic_ns() -> u64 {
     clock_ns(ClockId::Monotonic)
+}
+
+/// Like `monotonic_ns`, but also counts the time in which the machine slept.
+fn boot_time_ns() -> u64 {
+    clock_ns(ClockId::Boottime)
 }
 
 pub fn process_cpu_ns() -> u64 {

@@ -177,6 +177,7 @@ highwater bench zstd.toml --new       # start again; the old runs stay in the st
 - A run that failed or was interrupted is repeated at the same position. The first attempt stays in the store, but does not count.
 - A failed run stops the experiment. With `--ignore-failure` it goes on, and failed runs count as finished.
 - `--resume` refuses if the file was changed or moved, because the runs would no longer belong together.
+- `--resume` also measures runs again that were removed with `highwater delete`. Runs that are only marked as faulty stay, and are not repeated.
 - A finished experiment starts again without an option. The new one gets its own number.
 
 | Exit code | Meaning |

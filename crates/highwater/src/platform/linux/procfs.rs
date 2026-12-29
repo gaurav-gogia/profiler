@@ -1,10 +1,12 @@
 //! Sample sources: cgroup files plus per-process `/proc` files, and a pure `/proc` tree walk.
+use super::processes::{Recorder, Seen, Slot};
 use super::{monotonic_ns, parse};
-use crate::platform::{Sample, SampleSource};
+use crate::platform::{ProcessList, Sample, SampleSource};
 use rustix::fd::OwnedFd;
 use rustix::fs::{Mode, OFlags};
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, kill_process};
+use std::collections::HashMap;
 use std::ffi::CStr;
 use std::fs::{self, File};
 use std::io;
@@ -67,6 +69,9 @@ struct Process {
     /// `None` if the kernel denied access or we ran out of descriptors.
     statm: Option<OwnedFd>,
     io: Option<OwnedFd>,
+    /// Only opened to record single processes.
+    stat: Option<OwnedFd>,
+    slot: Slot,
 }
 
 pub struct CgroupSource {
@@ -77,6 +82,7 @@ pub struct CgroupSource {
     shim_io: File,
     shim_io_start: parse::Io,
     processes: Vec<Process>,
+    recorder: Option<Recorder>,
     generation: u64,
     list: Box<[u8]>,
     page: u64,
@@ -85,7 +91,7 @@ pub struct CgroupSource {
 }
 
 impl CgroupSource {
-    pub fn new(dir: &Path, shim: i32) -> io::Result<CgroupSource> {
+    pub fn new(dir: &Path, shim: i32, recorder: Option<Recorder>) -> io::Result<CgroupSource> {
         let shim_io = File::open(format!("/proc/{shim}/io"))?;
         let mut buf = [0u8; 512];
         let n = rustix::io::pread(&shim_io, &mut buf, 0)?;
@@ -97,6 +103,7 @@ impl CgroupSource {
             shim_io,
             shim_io_start: parse::io(&buf[..n]).unwrap_or_default(),
             processes: Vec::with_capacity(4096),
+            recorder,
             generation: 0,
             list: vec![0; 64 << 10].into_boxed_slice(),
             page: page_size(),
@@ -127,22 +134,34 @@ impl CgroupSource {
                     generation: 0,
                     statm: open(proc_path(&mut path, pid, "statm")).ok(),
                     io: open(proc_path(&mut path, pid, "io")).ok(),
+                    stat: self.recorder.as_ref().and_then(|_| open(proc_path(&mut path, pid, "stat")).ok()),
+                    slot: Slot::New,
                 });
                 self.processes.len() - 1
             });
             let p = &mut self.processes[at];
             p.generation = self.generation;
             // Reads fail once the process has exited. A descriptor never refers to a reused pid.
+            let mut own_rss = 0;
             if let Some(n) = p.statm.as_ref().and_then(|f| rustix::io::pread(f, &mut buf, 0).ok()) {
-                let own = parse::statm_resident(&buf[..n]).unwrap_or(0) * self.page;
-                rss += own;
-                rss_max = rss_max.max(own);
+                own_rss = parse::statm_resident(&buf[..n]).unwrap_or(0) * self.page;
+                rss += own_rss;
+                rss_max = rss_max.max(own_rss);
             }
-            if let Some(n) = p.io.as_ref().and_then(|f| rustix::io::pread(f, &mut buf, 0).ok())
-                && let Some(io) = parse::io(&buf[..n])
-            {
+            let read = p.io.as_ref().and_then(|f| rustix::io::pread(f, &mut buf, 0).ok());
+            let io = read.and_then(|n| parse::io(&buf[..n]));
+            if let Some(io) = io {
                 rchar += io.rchar;
                 wchar += io.wchar;
+            }
+            if let Some(recorder) = &mut self.recorder
+                && let Some(n) = p.stat.as_ref().and_then(|f| rustix::io::pread(f, &mut buf, 0).ok())
+                && let Some(stat) = parse::stat(&buf[..n])
+            {
+                let slot = p.slot;
+                let slot_of = |pid| Some(self.processes.iter().find(|p| u64::from(p.pid) == pid)?.slot);
+                let seen = Seen { pid, at_ns: out.t_ns, stat: &stat, io, rss: own_rss };
+                self.processes[at].slot = recorder.update(slot, &seen, slot_of);
             }
         }
         let generation = self.generation;
@@ -188,6 +207,10 @@ impl SampleSource for CgroupSource {
         }
         Ok(())
     }
+
+    fn processes(&mut self) -> Option<ProcessList> {
+        Some(self.recorder.as_mut()?.finish())
+    }
 }
 
 /// Fallback without a cgroup. Walks the tree each time, so it costs more and allocates.
@@ -199,10 +222,13 @@ pub struct ProcSource {
     cpu: Monotonic,
     rchar: Monotonic,
     wchar: Monotonic,
+    recorder: Option<Recorder>,
+    /// Start time and slot by pid. A different start time means that the pid was reused.
+    slots: HashMap<u64, (u64, Slot)>,
 }
 
 impl ProcSource {
-    pub fn new(shim: i32) -> io::Result<ProcSource> {
+    pub fn new(shim: i32, recorder: Option<Recorder>) -> io::Result<ProcSource> {
         let stat = parse::stat(&fs::read(format!("/proc/{shim}/stat"))?).unwrap_or_default();
         let io = parse::io(&fs::read(format!("/proc/{shim}/io"))?).unwrap_or_default();
         Ok(ProcSource {
@@ -213,6 +239,8 @@ impl ProcSource {
             cpu: Monotonic::default(),
             rchar: Monotonic::default(),
             wchar: Monotonic::default(),
+            recorder,
+            slots: HashMap::new(),
         })
     }
 }
@@ -231,9 +259,20 @@ impl SampleSource for ProcSource {
         let mut rchar = shim_io.rchar.saturating_sub(self.start.1.rchar);
         let mut wchar = shim_io.wchar.saturating_sub(self.start.1.wchar);
         *out = Sample { late_ns: out.late_ns, has_slow: true, ..Sample::default() };
+        let at_ns = monotonic_ns();
         for pid in descendants(self.shim) {
+            let io = read_io(pid);
             let Some(s) = read_stat(pid) else { continue };
             ticks += s.cpu_ticks;
+            if let Some(recorder) = &mut self.recorder {
+                let slot = match self.slots.get(&(pid as u64)) {
+                    Some((started, slot)) if *started == s.started_ticks => *slot,
+                    _ => Slot::New,
+                };
+                let seen = Seen { pid: pid as u32, at_ns, stat: &s, io, rss: s.rss_pages * self.page };
+                let slot = recorder.update(slot, &seen, |parent| Some(self.slots.get(&parent)?.1));
+                self.slots.insert(pid as u64, (s.started_ticks, slot));
+            }
             if s.zombie {
                 continue;
             }
@@ -241,7 +280,7 @@ impl SampleSource for ProcSource {
             out.tasks += s.threads as u32;
             out.rss += s.rss_pages * self.page;
             out.rss_max = out.rss_max.max(s.rss_pages * self.page);
-            if let Some(io) = read_io(pid) {
+            if let Some(io) = io {
                 rchar += io.rchar;
                 wchar += io.wchar;
             }
@@ -251,5 +290,9 @@ impl SampleSource for ProcSource {
         out.rchar = Some(self.rchar.update(rchar));
         out.wchar = Some(self.wchar.update(wchar));
         Ok(())
+    }
+
+    fn processes(&mut self) -> Option<ProcessList> {
+        Some(self.recorder.as_mut()?.finish())
     }
 }

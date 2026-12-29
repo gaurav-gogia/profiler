@@ -2,12 +2,13 @@
 use super::clock::cycles_to_ns;
 use super::handle::Handle;
 use super::job::Job;
+use super::processes::Recorder;
 use super::source::JobSource;
 use super::tree::{Watcher, lock};
 use super::{check, monotonic_ns};
 use crate::platform::{
-    Context, Error, Event, Exit, FinalCounters, IoTotals, LaunchSpec, OrphanPolicy, SampleSource, Sources, Started,
-    SyscallIo, Target, TreeSignal, Usage,
+    Context, Error, Event, Exit, FinalCounters, IoTotals, LaunchSpec, OrphanPolicy, ProcessList, SampleSource, Sources,
+    Started, SyscallIo, Target, TreeSignal, Usage,
 };
 use std::io;
 use std::os::windows::io::AsRawHandle;
@@ -75,6 +76,8 @@ struct JobTarget {
     warnings: Vec<String>,
     sources: Sources,
     finished: bool,
+    /// What `finish` has recorded, and how many processes there were.
+    recorded: Option<(Recorder, u32)>,
 }
 
 pub fn launch(spec: LaunchSpec) -> Result<Box<dyn Target>, Error> {
@@ -88,7 +91,7 @@ pub fn launch(spec: LaunchSpec) -> Result<Box<dyn Target>, Error> {
     }
     let signals = signals().context("install the console handler")?;
     let job = Arc::new(Job::new().context("create a job object")?);
-    let watcher = Watcher::start(job.clone()).context("start the job watcher")?;
+    let watcher = Watcher::start(job.clone(), spec.processes).context("start the job watcher")?;
 
     let program = spec.program.to_string_lossy().into_owned();
     let mut cmd = Command::new(&spec.program);
@@ -121,6 +124,7 @@ pub fn launch(spec: LaunchSpec) -> Result<Box<dyn Target>, Error> {
         warnings: Vec::new(),
         sources: Sources::JOB,
         finished: false,
+        recorded: None,
     }))
 }
 
@@ -240,7 +244,9 @@ impl Target for JobTarget {
         let account = self.job.accounting().context("read the job accounting")?;
         let (basic, io) = (account.BasicInfo, account.IoInfo);
         let tree = self.watcher.tree();
-        let tree = lock(&tree);
+        let mut tree = lock(&tree);
+        // Before the total is read, which must not be smaller.
+        self.recorded = tree.take_recorder().map(|r| (r, basic.TotalProcesses));
         let complete = tree.seen >= basic.TotalProcesses;
         let (user, system) = (basic.TotalUserTime as u64 / 10, basic.TotalKernelTime as u64 / 10);
         let precise = cycles_to_ns(tree.cycles()).filter(|_| complete).map(|ns| ns / 1000);
@@ -292,6 +298,11 @@ impl Target for JobTarget {
             end_ns,
             left_running: basic.ActiveProcesses > 0,
         })
+    }
+
+    fn processes(&mut self, _sampled: Option<ProcessList>, exit_ns: u64) -> Option<ProcessList> {
+        let (recorder, total) = self.recorded.take()?;
+        Some(recorder.finish(total, self.child.id(), exit_ns))
     }
 }
 

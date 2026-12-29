@@ -100,6 +100,9 @@ pub fn report(args: ReportArgs, output: &Output) -> Result<u8, Failure> {
         collector.add(run);
         run.samples = Vec::new(); // the samples of a long run take many megabytes
     }
+    if let [one] = &mut runs[..] {
+        store.load_processes(one)?;
+    }
     let charts = chart::draw(&data, &runs, &collector.finish());
 
     let failed = |path: &Path, e: io::Error| Failure {

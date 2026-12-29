@@ -1,7 +1,7 @@
 //! The sampling thread. It only reads metrics into a preallocated buffer.
 use super::live::Live;
 use super::summary::SamplerStats;
-use crate::platform::{Sample, SampleSource, Timer, monotonic_ns, thread_cpu_ns};
+use crate::platform::{ProcessList, Sample, SampleSource, Timer, monotonic_ns, thread_cpu_ns};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
@@ -14,6 +14,7 @@ const SLOW_MIN_NS: u64 = 50_000_000;
 pub struct Recording {
     pub samples: Vec<Sample>,
     pub stats: SamplerStats,
+    pub processes: Option<ProcessList>,
 }
 
 pub struct Sampler {
@@ -114,7 +115,7 @@ fn record(
         stored += 1;
     }
     stats.cpu_ns = thread_cpu_ns() - cpu_start;
-    Recording { samples, stats }
+    Recording { samples, stats, processes: source.processes() }
 }
 
 #[cfg(test)]

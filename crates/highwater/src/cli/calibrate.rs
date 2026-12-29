@@ -85,6 +85,7 @@ pub fn calibrate(args: CalibrateArgs, output: &Output) -> Result<u8, Failure> {
             stdout: Stdio::null(),
             stderr: Stdio::null(),
             backend: BackendChoice::Auto,
+            processes: true, // as in the runs that will use the result
         };
         let config = RunConfig {
             interval_ns: INTERVALS_MS[level] * 1_000_000,
