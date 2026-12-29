@@ -1,6 +1,8 @@
 //! Human-readable values and duration parsing.
 use crate::metrics::Unit;
 
+const GIB: f64 = (1u64 << 30) as f64;
+
 pub fn duration(ns: f64) -> String {
     match ns {
         _ if ns >= 60e9 => format!("{:.0} m {:04.1} s", (ns / 60e9).floor(), ns % 60e9 / 1e9),
@@ -12,6 +14,9 @@ pub fn duration(ns: f64) -> String {
 }
 
 pub fn bytes(b: f64) -> String {
+    if b < 0.0 {
+        return format!("-{}", bytes(-b));
+    }
     const UNITS: [&str; 5] = ["KiB", "MiB", "GiB", "TiB", "PiB"];
     if b < 1024.0 {
         return format!("{b:.0} B");
@@ -45,6 +50,10 @@ pub fn value(v: f64, unit: Unit) -> String {
         Unit::Count => count(v),
         Unit::Cores => format!("{v:.2} cores"),
         Unit::Percent => format!("{v:.2} %"),
+        // Three digits would hide small ratios.
+        Unit::Ratio if v != 0.0 && v.abs() < 0.1 => format!("{v:.5}"),
+        Unit::Ratio => format!("{v:.3}"),
+        Unit::NanosecondsPerByte => format!("{}/GiB", duration(v * GIB)),
     }
 }
 
@@ -77,6 +86,10 @@ mod tests {
         assert_eq!(duration(637_000.0), "637.0 us"); // must work with --ascii
         assert_eq!(bytes(1023.0), "1023 B");
         assert_eq!(bytes(1.5 * 1024.0 * 1024.0), "1.50 MiB");
+        assert_eq!(bytes(-2048.0), "-2.00 KiB");
+        assert_eq!(value(0.328, Unit::Ratio), "0.328");
+        assert_eq!(value(0.0021, Unit::Ratio), "0.00210");
+        assert_eq!(value(20.0, Unit::NanosecondsPerByte), "21.475 s/GiB");
         assert_eq!(count(1_234_567.0), "1,234,567");
         assert_eq!(count(12.0), "12");
     }

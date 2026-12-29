@@ -1,10 +1,13 @@
 //! Commands that work on stored runs.
+use super::query::{Filters, Include, SELECTORS};
 use super::{Failure, INTERNAL, Output, USAGE};
 use crate::export::{self, json, table, xlsx};
+use crate::group::Key;
 use crate::import::xlsx_legacy;
 use crate::metrics::{self, Def};
 use crate::platform::terminal_width;
-use crate::store::{Filter, Selector, Store};
+use crate::record::RunRecord;
+use crate::store::{Selector, Warmup};
 use crate::ui::overview;
 use crate::ui::report::{Layout, Report};
 use crate::ui::term;
@@ -12,21 +15,17 @@ use clap::ValueEnum;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-const SELECTORS: &str = "\
-Selecting runs:
-  42 or #42   the run with this id
-  last        the most recent run
-  NAME        runs with this label (label:NAME if it looks like something else)
-  tag:NAME    runs with this tag
-  group:N     all repetitions started by one command
-Warmup runs are left out unless selected by id.";
-
 /// Show stored runs
 #[derive(clap::Args)]
 #[command(after_help = SELECTORS)]
 pub struct ShowArgs {
-    #[arg(value_name = "RUNS", default_value = "last")]
-    runs: Selector,
+    /// Runs to show; the last one if neither runs nor filters are given
+    #[arg(value_name = "RUNS")]
+    runs: Vec<Selector>,
+    #[command(flatten)]
+    include: Include,
+    #[command(flatten)]
+    filters: Filters,
 }
 
 /// Compare two sets of stored runs
@@ -43,30 +42,31 @@ pub struct CompareArgs {
     /// Smallest change in percent that counts
     #[arg(long, value_name = "PERCENT", default_value_t = 1.0)]
     min_effect: f64,
+    #[command(flatten)]
+    include: Include,
+    #[command(flatten)]
+    filters: Filters,
 }
 
 fn metric(s: &str) -> Result<&'static Def, String> {
     metrics::find(s).ok_or_else(|| {
-        let near: Vec<_> = metrics::ALL.iter().map(|d| d.id).filter(|id| id.contains(s.trim())).collect();
+        let near: Vec<_> = metrics::known().map(|d| d.id).filter(|id| id.contains(s.trim())).collect();
         if near.is_empty() { "unknown metric".into() } else { format!("did you mean {}?", near.join(", ")) }
     })
 }
 
-/// List stored runs
+/// List stored runs, or count them in groups
 #[derive(clap::Args)]
+#[command(after_help = SELECTORS)]
 pub struct ListArgs {
-    /// Only runs with this label
-    #[arg(long)]
-    label: Option<String>,
-    /// Only runs with this tag
-    #[arg(long)]
-    tag: Option<String>,
-    /// Only runs started at or after this UTC time, for example 2026-12-23
-    #[arg(long, value_name = "DATE")]
-    since: Option<String>,
-    /// Only programs whose name contains this text
-    #[arg(long)]
-    program: Option<String>,
+    /// Runs to list; all if omitted
+    #[arg(value_name = "RUNS")]
+    runs: Vec<Selector>,
+    /// Count and summarize runs that share these: label, program, command, host, boot or note:KEY
+    #[arg(long, value_name = "KEY", value_delimiter = ',')]
+    by: Vec<Key>,
+    #[command(flatten)]
+    filters: Filters,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -83,7 +83,7 @@ enum Format {
 pub struct ExportArgs {
     /// Runs to export; all if omitted
     #[arg(value_name = "RUNS")]
-    runs: Option<Selector>,
+    runs: Vec<Selector>,
     #[arg(short, long, value_enum)]
     format: Format,
     /// File to write, '-' for standard output. An existing file is replaced
@@ -92,6 +92,8 @@ pub struct ExportArgs {
     /// Include the time series (JSON only)
     #[arg(long)]
     samples: bool,
+    #[command(flatten)]
+    filters: Filters,
 }
 
 /// Import a workbook written by profiler.py
@@ -99,22 +101,6 @@ pub struct ExportArgs {
 pub struct ImportArgs {
     #[arg(value_name = "WORKBOOK")]
     file: PathBuf,
-}
-
-/// Add notes to a stored run
-#[derive(clap::Args)]
-pub struct AnnotateArgs {
-    #[arg(value_name = "RUN")]
-    run: Selector,
-    #[arg(value_name = "KEY=VALUE", required = true, value_parser = note)]
-    notes: Vec<(String, String)>,
-}
-
-pub fn note(s: &str) -> Result<(String, String), String> {
-    match s.split_once('=') {
-        Some((k, v)) if !k.is_empty() => Ok((k.into(), v.into())),
-        _ => Err("expected KEY=VALUE".into()),
-    }
 }
 
 /// Draws to the terminal. A closed pipe is not worth an error.
@@ -126,13 +112,32 @@ pub fn print(to_stderr: bool, draw: impl FnOnce(&mut Vec<u8>, Layout) -> io::Res
     }
 }
 
+/// Statistics about nothing would be an empty report.
+pub fn not_empty(runs: Vec<RunRecord>) -> Result<Vec<RunRecord>, Failure> {
+    if runs.is_empty() {
+        let hint = Some("highwater list shows the stored runs".into());
+        return Err(Failure { message: "no run matches these filters".into(), hint, code: INTERNAL });
+    }
+    Ok(runs)
+}
+
 pub fn show(args: ShowArgs, output: &Output) -> Result<u8, Failure> {
-    let runs = Store::open(&output.store)?.select(&args.runs, true)?;
+    let store = output.open_store()?;
+    let selectors = if args.runs.is_empty() && args.filters.is_empty() { vec![Selector::Last] } else { args.runs };
+    let runs = not_empty(store.select(&args.filters.query(selectors.clone(), Warmup::Exclude))?)?;
+    let (mut runs, left_out) = args.include.apply(runs, &selectors)?;
+    if let [one] = &mut runs[..] {
+        store.load_samples(one)?;
+    }
+    let notes: Vec<String> = left_out.text().into_iter().collect();
     print(
         false,
         |w, layout| match &runs[..] {
-            [one] => Report(one).write_with_charts(w, layout),
-            many => overview::repetitions(w, many, layout.width, layout.glyphs, layout.verbose),
+            [one] => {
+                Report(one).write_with_charts(w, layout)?;
+                overview::notes(w, &notes, layout)
+            }
+            many => overview::repetitions(w, many, &notes, layout),
         },
         output,
     );
@@ -140,30 +145,36 @@ pub fn show(args: ShowArgs, output: &Output) -> Result<u8, Failure> {
 }
 
 pub fn compare(args: CompareArgs, output: &Output) -> Result<u8, Failure> {
-    let store = Store::open(&output.store)?;
-    let (a, b) = (store.select(&args.baseline, false)?, store.select(&args.candidate, false)?);
+    let store = output.open_store()?;
+    let side = |selector: &Selector| {
+        let selectors = std::slice::from_ref(selector);
+        let runs = store.select(&args.filters.query(selectors.to_vec(), Warmup::Exclude))?;
+        args.include.apply(runs, selectors)
+    };
+    let ((a, out_a), (b, out_b)) = (side(&args.baseline)?, side(&args.candidate)?);
     let names = (args.baseline.to_string(), args.candidate.to_string());
     let defs = if args.metric.is_empty() {
-        let all = metrics::ALL.iter().chain(metrics::LEGACY).copied();
-        all.filter(|d| output.verbose || d.headline).collect()
+        metrics::known().filter(|d| output.verbose || d.headline).collect()
     } else {
         args.metric
     };
+    let notes: Vec<String> = (out_a + out_b).text().into_iter().collect();
     print(
         false,
-        |w, layout| overview::comparison(w, (&names.0, &a), (&names.1, &b), &defs, args.min_effect, layout),
+        |w, layout| overview::comparison(w, (&names.0, &a), (&names.1, &b), &defs, args.min_effect, &notes, layout),
         output,
     );
     Ok(0)
 }
 
 pub fn list(args: ListArgs, output: &Output) -> Result<u8, Failure> {
-    let ListArgs { label, tag, since, program } = args;
-    let runs = Store::open(&output.store)?.list(&Filter { label, tag, since, program })?;
+    let runs = output.open_store()?.select(&args.filters.query(args.runs, Warmup::Include))?;
     if runs.is_empty() {
         term::status(format_args!("no runs match"));
-    } else {
+    } else if args.by.is_empty() {
         print(false, |w, layout| overview::list(w, &runs, layout.width), output);
+    } else {
+        print(false, |w, layout| overview::groups(w, &runs, &args.by, layout.width), output);
     }
     Ok(0)
 }
@@ -177,16 +188,11 @@ pub fn export(args: ExportArgs, output: &Output) -> Result<u8, Failure> {
             code: USAGE,
         });
     }
-    let store = Store::open(&output.store)?;
-    let runs = match &args.runs {
-        Some(s) => store.select(s, args.samples)?,
-        None if args.samples => {
-            let all = store.list(&Filter::default())?;
-            let ids = all.iter().filter_map(|r| r.id);
-            ids.map(|id| Ok(store.select(&Selector::Run(id), true)?.remove(0))).collect::<Result<_, Failure>>()?
-        }
-        None => store.list(&Filter::default())?,
-    };
+    let store = output.open_store()?;
+    let mut runs = store.select(&args.filters.query(args.runs, Warmup::Include))?;
+    if args.samples {
+        runs.iter_mut().try_for_each(|r| store.load_samples(r))?;
+    }
     let failed = |e: String| Failure { message: format!("cannot export: {e}"), hint: None, code: INTERNAL };
     let content = match args.format {
         Format::Json => json::many(&runs, args.samples).map_err(|e| failed(e.to_string()))?,
@@ -207,7 +213,7 @@ pub fn import(args: ImportArgs, output: &Output) -> Result<u8, Failure> {
         hint: Some("only workbooks written by profiler.py can be imported".into()),
         code: INTERNAL,
     })?;
-    let mut store = Store::create_or_open(&output.store)?;
+    let mut store = output.create_or_open_store()?;
     let (mut added, mut present) = (0, 0);
     for mut run in runs {
         if store.has_legacy(&run)? {
@@ -220,18 +226,6 @@ pub fn import(args: ImportArgs, output: &Output) -> Result<u8, Failure> {
     if !output.quiet {
         let runs = if added == 1 { "run" } else { "runs" };
         term::status(format_args!("imported {added} {runs}, skipped {present} already stored"));
-    }
-    Ok(0)
-}
-
-pub fn annotate(args: AnnotateArgs, output: &Output) -> Result<u8, Failure> {
-    let mut store = Store::open(&output.store)?;
-    let runs = store.select(&args.run, false)?;
-    for id in runs.iter().filter_map(|r| r.id) {
-        store.annotate(id, &args.notes)?;
-    }
-    if !output.quiet {
-        term::status(format_args!("annotated {} runs", runs.len()));
     }
     Ok(0)
 }

@@ -1,0 +1,82 @@
+# Reading the store with SQL
+
+`highwater.db` is an SQLite file. Python, R and the `sqlite3` program can read it directly.
+
+Use the views below, not the tables. The tables can change with every version. The views whose names start with `v1_` keep their columns. A later version may add columns at the end, or add `v2_` views next to them, so name the columns you need instead of using `SELECT *`.
+
+Open the file read-only, so that a mistake cannot damage your results:
+
+```python
+import sqlite3
+
+db = sqlite3.connect("file:highwater.db?mode=ro", uri=True)
+rows = db.execute("""
+    SELECT r.label, m.value / 1e9 AS seconds
+    FROM v1_runs r JOIN v1_metrics m USING (run_id)
+    WHERE m.metric_id = 'time.wall' AND r.warmup = 0 AND r.faulty = 0 AND r.stale = 0
+    ORDER BY r.run_id
+""").fetchall()
+```
+
+## Views
+
+| View | One row per | Columns |
+|---|---|---|
+| `v1_runs` | Run | See below |
+| `v1_metrics` | Run and metric | `run_id`, `metric_id`, `value`, `unit`, `quality`, `source` |
+| `v1_samples` | Run and sample | `run_id`, `seq`, `t_ns`, `late_ns`, `cpu_us`, `mem_bytes`, `tasks`, `procs`, `rss_bytes`, `rchar`, `wchar` |
+| `v1_configurations` | Set of identical runs | `program`, `args`, `cwd`, `input_key`, `runs`, `used`, `warmups`, `faulty`, `stale`, `boots`, `first_since_boot`, `first_run_id`, `last_run_id` |
+| `v1_notes` | Run and note | `run_id`, `key`, `value` |
+| `v1_tags` | Run and tag | `run_id`, `tag` |
+| `v1_warnings` | Run and warning | `run_id`, `seq`, `text` |
+| `v1_hosts` | Machine | `host_id`, `os`, `kernel`, `cpu_model`, `cpus`, `governor`, `virtual_machine` |
+| `v1_sizes` | Run, declared path and moment | `run_id`, `name`, `role`, `path`, `moment`, `state`, `kind`, `logical_bytes`, `allocated_bytes`, `files`, `directories`, `links`, `others`, `shared_links`, `newest_mtime_ns`, `errors`, `changed`, `scan_ns`, `detail` |
+
+What to know about the values:
+
+- **`value` is `NULL` if a metric could not be measured.** `quality` is then `unavailable`, and `source` holds the reason. Never read it as zero.
+- Values are in the unit that the `unit` column names. [Metrics](metrics.md) explains each metric.
+- The counters in `v1_samples` are cumulative. `procs`, `rss_bytes`, `rchar` and `wchar` are `NULL` in samples that did not read them.
+- `used` in `v1_configurations` counts runs that are neither warmups nor marked.
+- `moment` in `v1_sizes` is `before` or `after`. `state` is `measured`, `missing`, `partial` or `unreadable`. The sizes are `NULL` if the path was unreadable, and too small if it was `partial`.
+
+## Columns of `v1_runs`
+
+| Column | Meaning |
+|---|---|
+| `run_id`, `group_id` | The run, and the number shared by all repetitions that one command started |
+| `warmup` | 1 for a warmup run |
+| `label`, `started_at` | Imported runs keep their local time. All other times are UTC |
+| `program`, `args`, `cwd` | `args` is a JSON array |
+| `backend`, `interval_ns`, `tool_version`, `host_id` | How and where it was measured |
+| `exit_code`, `exit_signal` | One of them is set. Both are `NULL` for imported runs |
+| `timed_out`, `partial` | 1 if the run was stopped by its time limit or by Ctrl-C |
+| `faulty`, `stale` | 1 if the run has this mark |
+| `boot_id`, `boot_source`, `uptime_ns` | Which boot of the machine it was. All `NULL` for imported runs and for runs of version 0.1.0. If only `boot_id` is `NULL`, `boot_source` says why |
+| `input_key` | Identity of the declared inputs: path, size, number of files and time of the last change. `NULL` without inputs, or if one of them could not be read completely |
+| `config_repeat` | Counts identical runs, starting at 1. Runs are identical if program, arguments, directory and `input_key` are equal |
+| `boot_run` | Counts all runs since the boot |
+| `boot_repeat` | Counts the runs with the same `input_key` since the boot, whatever their command was. Without an `input_key` it counts identical runs. 1 does not prove that the caches were empty: something else may have read the same files |
+
+Values given with `--env` are never stored. Two runs that differ only in such a value count as identical.
+
+## Examples
+
+Running time of the first run after a boot against later ones:
+
+```sql
+SELECT r.program, r.args,
+       avg(CASE WHEN r.boot_repeat = 1 THEN m.value END) / 1e9 AS first_s,
+       avg(CASE WHEN r.boot_repeat > 1 THEN m.value END) / 1e9 AS repeat_s
+FROM v1_runs r JOIN v1_metrics m USING (run_id)
+WHERE m.metric_id = 'time.wall' AND r.boot_id IS NOT NULL
+GROUP BY r.program, r.args, r.cwd;
+```
+
+Metrics that could not be measured, with the reason:
+
+```sql
+SELECT metric_id, source, count(*) AS runs
+FROM v1_metrics WHERE quality = 'unavailable'
+GROUP BY metric_id, source ORDER BY runs DESC;
+```

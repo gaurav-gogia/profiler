@@ -144,6 +144,219 @@ fn exported_values_match_the_store() {
     assert!(lab.call(&["export", "-f", "md"]).contains("| 1.18 MiB |"));
 }
 
+/// Everything in `old` is still in `new` with the same value. `new` may have more keys.
+#[track_caller]
+fn assert_contains(new: &Value, old: &Value, at: &str) {
+    match (new, old) {
+        (Value::Object(new), Value::Object(old)) => {
+            for (key, value) in old {
+                let found = new.get(key).unwrap_or_else(|| panic!("{at}.{key} is gone"));
+                assert_contains(found, value, &format!("{at}.{key}"));
+            }
+        }
+        (Value::Array(new), Value::Array(old)) => {
+            assert_eq!(new.len(), old.len(), "{at}");
+            new.iter().zip(old).enumerate().for_each(|(i, (n, o))| assert_contains(n, o, &format!("{at}[{i}]")));
+        }
+        _ => assert_eq!(new, old, "{at}"),
+    }
+}
+
+/// Both files were written by the released highwater 0.1.0.
+#[test]
+fn a_v1_store_exports_the_same_values_after_its_upgrade() {
+    let lab = Lab::new();
+    std::fs::write(lab.path("highwater.db"), include_bytes!("data/store-v1.db")).unwrap();
+    let first = lab.try_call(&["list"]);
+    let note = String::from_utf8(first.stderr).unwrap();
+    assert!(note.contains("upgraded from schema 1") && note.contains("highwater.db.v1.bak"), "{note}");
+    assert!(lab.try_call(&["list"]).stderr.is_empty());
+    let old: Value = serde_json::from_str(include_str!("data/store-v1.json")).unwrap();
+    assert_contains(&lab.json(&["--samples"]), &old, "export");
+}
+
+fn error(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+fn ids(runs: &Value) -> Vec<i64> {
+    runs["runs"].as_array().unwrap().iter().map(|r| r["id"].as_i64().unwrap()).collect()
+}
+
+#[test]
+fn a_forgotten_reboot_is_reported_once_per_series() {
+    let lab = Lab::new();
+    assert!(!error(&lab.run(&[], &["exit", "0"])).contains("not rebooted"));
+    assert!(!error(&lab.run(&[], &["sleep", "1"])).contains("not rebooted"));
+    assert!(error(&lab.run(&["-n", "2"], &["exit", "0"])).contains("not rebooted since run #1"));
+    let runs = lab.json(&[]);
+    let warnings = |i: usize| runs["runs"][i]["warnings"].to_string().matches("not rebooted").count();
+    assert_eq!([warnings(0), warnings(1), warnings(2), warnings(3)], [0, 0, 1, 0]);
+    let repeat = |i: usize| runs["runs"][i]["boot"]["repeat"].as_i64().unwrap();
+    assert_eq!([repeat(0), repeat(1), repeat(2), repeat(3)], [1, 1, 2, 3]);
+    assert_eq!(runs["runs"][3]["config_repeat"], 3);
+    assert_eq!(ids(&lab.json(&["--boot", "first"])), [1, 2]);
+
+    let out = lab.run(&["--require-fresh-boot", "--stdout", "touched"], &["exit", "0"]);
+    assert_eq!(out.status.code(), Some(125));
+    assert!(error(&out).contains("not rebooted since run #4"), "{}", error(&out));
+    assert!(!lab.path("touched").exists(), "the program must not have started");
+    assert_eq!(lab.run(&["--require-fresh-boot"], &["sleep", "2"]).status.code(), Some(0));
+}
+
+/// Arguments that copy the declared input to the declared output.
+const COPY: &[&str] = if cfg!(windows) {
+    &["cmd", "/D", "/C", "copy", "/Y", "{input}", "{output}"]
+} else {
+    &["cp", "{input}", "{output}"]
+};
+
+#[test]
+fn sizes_of_declared_paths_are_stored_with_the_run() {
+    let lab = Lab::new();
+    std::fs::write(lab.path("in.bin"), vec![7u8; 3000]).unwrap();
+    let options = ["run", "-n", "2", "--stdout", "null", "--input", "in.bin", "--output", "out.bin", "--"];
+    let out = lab.try_call(&[&options[..], COPY].concat());
+    assert!(out.status.success(), "{}", error(&out));
+
+    let runs = lab.json(&[]);
+    let (first, second) = (&runs["runs"][0], &runs["runs"][1]);
+    let args = first["args"].to_string();
+    assert!(args.contains("\"in.bin\"") && args.contains("\"out.bin\"") && !args.contains('{'), "{args}");
+    let output = &first["sizes"][1];
+    assert_eq!((&output["name"], &output["role"]), (&"output".into(), &"output".into()));
+    assert!(output["path"].as_str().unwrap().ends_with("out.bin"));
+    assert_eq!((&output["before"]["state"], &output["before"]["logical_bytes"]), (&"missing".into(), &0.into()));
+    assert_eq!((&output["after"]["state"], &output["after"]["logical_bytes"]), (&"measured".into(), &3000.into()));
+    let value = |run: &Value, id: &str| run["metrics"][id]["value"].as_f64();
+    assert_eq!(value(first, "size.input"), Some(3000.0));
+    assert_eq!(value(first, "size.growth_per_input"), Some(1.0));
+    // The second run found the output of the first one.
+    assert_eq!((value(second, "size.output"), value(second, "size.output_growth")), (Some(3000.0), Some(0.0)));
+    assert!(value(first, "rate.input").unwrap() > 0.0);
+
+    let text = lab.call(&["show", "1"]);
+    assert!(text.contains("missing") && text.contains("+2.93 KiB") && text.contains("Output growth"), "{text}");
+    assert!(text.contains("first on this input since boot"), "{text}");
+    let csv = lab.call(&["export", "-f", "csv"]);
+    assert!(csv.lines().next().unwrap().contains(",size.output_growth,size.output_growth.quality,"), "{csv}");
+
+    lab.run(&[], &["exit", "0"]);
+    let plain = &lab.json(&["last"])["runs"][0];
+    assert!(plain.get("sizes").is_none() && plain["metrics"].get("size.input").is_none());
+}
+
+#[test]
+fn another_command_on_the_same_input_needs_a_reboot_too() {
+    let lab = Lab::new();
+    std::fs::write(lab.path("in.bin"), "data").unwrap();
+    lab.run(&["--input", "in.bin"], &["exit", "0"]);
+    assert!(error(&lab.run(&["--input", "in.bin"], &["sleep", "1"])).contains("since run #1 on the same input"));
+    let prepare = ["--require-fresh-boot", "--prepare", "echo x> prepared", "--input", "in.bin"];
+    assert_eq!(lab.run(&prepare, &["sleep", "2"]).status.code(), Some(125));
+    assert!(!lab.path("prepared").exists(), "a refusal must change nothing");
+    std::fs::write(lab.path("in.bin"), "other data").unwrap();
+    assert!(!error(&lab.run(&["--input", "in.bin"], &["sleep", "1"])).contains("not rebooted"));
+}
+
+#[test]
+fn wrong_declarations_stop_before_the_program_starts() {
+    let lab = Lab::new();
+    std::fs::write(lab.path("in.bin"), "data").unwrap();
+    for (options, code, message) in [
+        (&["--input", "nothing.bin"][..], 125, "input 'input' does not exist"),
+        (&["--input", "in.bin", "--input", "other"], 2, "--input NAME=PATH"),
+        (&["--input", "in.bin", "--output", "./in.bin"], 2, "is the same path as"),
+        (&["--output", "db="], 2, "the path is empty"),
+    ] {
+        let out = lab.run(&[options, &["--stdout", "touched"]].concat(), &["exit", "0"]);
+        assert_eq!(out.status.code(), Some(code), "{}", error(&out));
+        assert!(error(&out).contains(message), "{}", error(&out));
+        assert!(!lab.path("touched").exists(), "{options:?}");
+    }
+}
+
+#[test]
+fn marked_runs_leave_the_statistics_but_not_the_store() {
+    let lab = Lab::new();
+    lab.run(&["-n", "4", "-l", "a"], &["exit", "0"]);
+    lab.run(&["-l", "b"], &["exit", "0"]);
+    let dry = lab.try_call(&["mark", "faulty", "2..3", "--dry-run"]);
+    assert!(error(&dry).contains("2 runs would change"), "{}", error(&dry));
+    assert_eq!(lab.json(&["2"])["runs"][0]["marks"], serde_json::json!([]));
+
+    let out = lab.try_call(&["mark", "faulty", "2..3", "--reason", "busy <b>"]);
+    assert!(error(&out).contains("marked 2 runs as faulty"), "{}", error(&out));
+    lab.call(&["mark", "stale", "--label", "b"]);
+    assert_eq!(lab.json(&["2"])["runs"][0]["marks"][0]["reason"], "busy <b>");
+    let text = lab.call(&["show", "a"]);
+    assert!(text.contains("2 runs of") && text.contains("2 runs left out: 2 faulty"), "{text}");
+    let text = lab.call(&["show", "a", "--include", "faulty,stale"]);
+    assert!(text.contains("4 runs of") && text.contains("marked faulty"), "{text}");
+    assert!(lab.call(&["show", "2"]).contains("marked faulty: busy <b>"));
+    assert!(lab.call(&["compare", "a", "5"]).contains("a (2 runs) compared with #5 (1 runs)"));
+    assert!(error(&lab.try_call(&["compare", "a", "b"])).contains("--include"));
+    assert!(lab.call(&["list"]).contains("exit 0, faulty"));
+    let csv = lab.call(&["export", "-f", "csv", "a"]);
+    assert!(csv.lines().next().unwrap().ends_with("marks,config_repeat,boot_run,boot_repeat"), "{csv}");
+    assert!(csv.lines().nth(2).unwrap().contains(",faulty,2,2,2"), "{csv}");
+    assert!(lab.call(&["export", "-f", "md", "2"]).contains("| a (faulty) |"));
+
+    let groups = lab.call(&["list", "--by", "label"]);
+    let row = |name: &str| {
+        let line = groups.lines().find(|l| l.ends_with(&format!(" {name}"))).unwrap();
+        line.split_whitespace().take(6).map(String::from).collect::<Vec<_>>()
+    };
+    assert_eq!(row("a"), ["4", "2", "2", "0", "1", "1"]);
+    assert_eq!(row("b"), ["1", "0", "0", "1", "1", "0"]);
+
+    lab.call(&["mark", "clear", "faulty", "1..5"]);
+    assert!(lab.call(&["show", "a"]).contains("4 runs of"));
+    assert_eq!(lab.json(&["5"])["runs"][0]["marks"][0]["mark"], "stale");
+    lab.call(&["mark", "clear", "5"]);
+    assert_eq!(lab.json(&["5"])["runs"][0]["marks"], serde_json::json!([]));
+}
+
+#[test]
+fn changes_need_a_selection_and_work_in_bulk() {
+    let lab = Lab::new();
+    lab.run(&["-n", "2", "--tag", "old"], &["exit", "0"]);
+    lab.run(&["--ignore-failure"], &["exit", "3"]);
+    for command in [&["mark", "stale"][..], &["mark", "clear", "stale"], &["tag", "--add", "x"], &["annotate", "k=v"]] {
+        let out = lab.try_call(command);
+        assert_eq!(out.status.code(), Some(2), "{command:?}: {}", error(&out));
+    }
+    lab.call(&["tag", "--exit", "ok", "--add", "good", "--remove", "old"]);
+    assert_eq!(ids(&lab.json(&["tag:good"])), [1, 2]);
+    assert_eq!(lab.try_call(&["show", "tag:old"]).status.code(), Some(125));
+    lab.call(&["annotate", "--exit", "failed", "why=disk full", "seen=yes"]);
+    assert_eq!(ids(&lab.json(&["--note", "why=disk full", "--note", "seen"])), [3]);
+    lab.call(&["annotate", "1", "2", "why=x"]);
+    assert_eq!(ids(&lab.json(&["--note", "why"])), [1, 2, 3]);
+    assert_eq!(lab.try_call(&["mark", "faulty", "1", "77"]).status.code(), Some(125));
+    assert_eq!(lab.json(&["1"])["runs"][0]["marks"], serde_json::json!([]));
+}
+
+#[test]
+fn filters_select_the_runs_to_export() {
+    let lab = Lab::new();
+    lab.run(&["-l", "a", "--warmup", "1"], &["exit", "0"]);
+    lab.run(&["-l", "b"], &["sleep", "1"]);
+    std::fs::write(lab.path("legacy.xlsx"), include_bytes!("data/legacy.xlsx")).unwrap();
+    lab.call(&["import", "legacy.xlsx"]);
+    assert_eq!(ids(&lab.json(&["--program", "hw-workloads"])), [1, 2, 3]);
+    assert_eq!(ids(&lab.json(&["--program", "hw-workloads", "--warmup", "exclude"])), [2, 3]);
+    assert_eq!(ids(&lab.json(&["1..6", "--program", "hw-workloads"])), [2, 3]);
+    assert_eq!(ids(&lab.json(&["--warmup", "only"])), [1]);
+    assert_eq!(ids(&lab.json(&["--host", "1"])), [1, 2, 3]);
+    // Imported runs separate date and time with a space.
+    assert_eq!(ids(&lab.json(&["--since", "2026-01-30T12:05", "--until", "2026-02-01"])), [5, 6]);
+    assert_eq!(ids(&lab.json(&["--program", "no such program"])), [0; 0]);
+    assert!(lab.call(&["show", "--program", "hw-workloads"]).contains("2 runs of"));
+    assert_eq!(lab.try_call(&["show", "--program", "no such program"]).status.code(), Some(125));
+    assert_eq!(lab.try_call(&["list", "--since", "yesterday"]).status.code(), Some(2));
+}
+
 #[test]
 fn legacy_workbook_survives_import_and_export() {
     let lab = Lab::new();

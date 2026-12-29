@@ -1,11 +1,13 @@
 //! Tables about several runs.
-use super::report::{Layout, exit_text, fit, paint};
-use super::theme::{self, Glyphs};
+use super::report::{Layout, exit_text, fit, paint, wrap};
+use super::theme;
 use super::units;
+use crate::group::{self, Key};
 use crate::metrics::{self as m, Def};
-use crate::record::RunRecord;
+use crate::record::{MarkKind, RunRecord};
 use crate::stats::across::summarize;
 use crate::stats::compare::{Verdict, compare};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 
 /// Pads each column to its widest cell. The first `left` columns are left-aligned.
@@ -34,17 +36,12 @@ pub fn aligned(w: &mut impl Write, header: &[&str], rows: &[Vec<String>], left: 
 }
 
 /// Statistics over repeated runs of one command. Warmups must already be excluded.
-pub fn repetitions(
-    w: &mut impl Write,
-    runs: &[RunRecord],
-    width: usize,
-    glyphs: Glyphs,
-    verbose: bool,
-) -> io::Result<()> {
+pub fn repetitions(w: &mut impl Write, runs: &[RunRecord], extra: &[String], layout: Layout) -> io::Result<()> {
+    let Layout { width, verbose, .. } = layout;
     let name = paint(theme::TITLE, "highwater");
     let command = runs.first().map(RunRecord::command).unwrap_or_default();
     writeln!(w, "\n {name}  {} runs of {}\n", runs.len(), fit(&command, width.saturating_sub(24).max(20)))?;
-    let defs: Vec<&Def> = m::ALL.iter().chain(m::LEGACY).copied().filter(|d| verbose || d.headline).collect();
+    let defs: Vec<&Def> = m::known().filter(|d| verbose || d.headline).collect();
     let (mut rows, mut outliers) = (Vec::new(), Vec::new());
     for d in defs {
         let (ids, values): (Vec<_>, Vec<_>) = runs.iter().filter_map(|r| Some((r.id, r.value(d)?))).unzip();
@@ -62,12 +59,100 @@ pub fn repetitions(
     }
     aligned(w, &["Metric", "Median", "95 % interval", "SD", "Min", "Max"], &rows, 1, width)?;
     writeln!(w)?;
-    let caution = paint(theme::CAUTION, glyphs.warn);
+    let mut cautions = Vec::new();
     if !outliers.is_empty() {
-        writeln!(w, " {caution} unusual wall time, kept in the statistics: {}", outliers.join(", "))?;
+        cautions.push(format!("unusual wall time, kept in the statistics: {}", outliers.join(", ")));
     }
     if runs.len() < 5 {
-        writeln!(w, " {caution} fewer than 5 runs: the intervals are not reliable")?;
+        cautions.push("fewer than 5 runs: the intervals are not reliable".into());
+    }
+    cautions.extend(doubts(runs.iter()));
+    cautions.extend_from_slice(extra);
+    notes(w, &cautions, layout)
+}
+
+/// Properties of a set of runs that make its statistics harder to trust.
+fn doubts<'a>(runs: impl Iterator<Item = &'a RunRecord> + Clone) -> Vec<String> {
+    let count = |f: &dyn Fn(&RunRecord) -> bool| runs.clone().filter(|r| f(r)).count();
+    let mut out = Vec::new();
+    let (first, repeat) =
+        (count(&|r| r.repeats_in_boot() == Some(false)), count(&|r| r.repeats_in_boot() == Some(true)));
+    if first > 0 && repeat > 0 {
+        out.push(format!(
+            "first runs since a boot ({first}) are mixed with repeats ({repeat}); file caches may differ, see --boot"
+        ));
+    }
+    for (n, what) in [
+        (count(&|r| r.has_mark(MarkKind::Faulty)), "runs used here although marked faulty"),
+        (count(&|r| r.has_mark(MarkKind::Stale)), "runs used here although marked stale"),
+        (count(&|r| r.warmup), "warmup runs used here"),
+        (count(&|r| r.partial || r.timed_out), "runs that were interrupted or timed out"),
+    ] {
+        if n > 0 {
+            out.push(format!("{what}: {n}"));
+        }
+    }
+    out
+}
+
+pub fn notes(w: &mut impl Write, notes: &[String], layout: Layout) -> io::Result<()> {
+    for note in notes {
+        for (i, line) in wrap(note, layout.width.saturating_sub(4)).iter().enumerate() {
+            let lead = if i == 0 { paint(theme::CAUTION, layout.glyphs.warn) } else { " ".into() };
+            writeln!(w, " {lead} {line}")?;
+        }
+    }
+    Ok(())
+}
+
+/// One line per group of runs that share the values of `keys`.
+pub fn groups(w: &mut impl Write, runs: &[RunRecord], keys: &[Key], width: usize) -> io::Result<()> {
+    let groups = group::group(runs, keys);
+    let rows: Vec<Vec<String>> = groups
+        .iter()
+        .zip(group::names(&groups))
+        .map(|(g, names)| {
+            let count = |f: &dyn Fn(&RunRecord) -> bool| g.runs.iter().filter(|r| f(r)).count();
+            let used: Vec<_> = g.runs.iter().filter(|r| !r.warmup && r.marks.is_empty()).collect();
+            let boots: BTreeSet<_> = g.runs.iter().filter_map(|r| r.boot.as_ref()?.id.as_ref()).collect();
+            // Two different definitions of running time must not end up in one median.
+            let wall = [m::TIME_WALL, m::LEGACY_TIME]
+                .into_iter()
+                .find_map(|d| summarize(&used.iter().filter_map(|r| r.value(d)).collect::<Vec<_>>()));
+            let interval = wall.as_ref().and_then(|s| s.ci);
+            let mut row = vec![
+                g.runs.len().to_string(),
+                used.len().to_string(),
+                count(&|r| r.has_mark(MarkKind::Faulty)).to_string(),
+                count(&|r| r.has_mark(MarkKind::Stale)).to_string(),
+                if boots.is_empty() { "n/a".into() } else { boots.len().to_string() },
+                if boots.is_empty() {
+                    "n/a".into()
+                } else {
+                    count(&|r| r.repeats_in_boot() == Some(false)).to_string()
+                },
+                wall.map_or("n/a".into(), |s| units::duration(s.median)),
+                interval.map_or("-".into(), |(a, b)| format!("{} to {}", units::duration(a), units::duration(b))),
+            ];
+            row.extend(names);
+            row
+        })
+        .collect();
+    let mut header = vec!["Runs", "Used", "Faulty", "Stale", "Boots", "First", "Wall, median", "95 % interval"];
+    header.extend(keys.iter().map(Key::heading));
+    // Every column left-aligned, as in `list`.
+    aligned(w, &header, &rows, header.len(), width)?;
+    let explanation =
+        "First: runs that were the first of their command, or on their declared input, since the machine was booted";
+    writeln!(w, "\n {}", paint(theme::DIM, fit(explanation, width.saturating_sub(2))))?;
+    if keys.contains(&Key::Host) {
+        let hosts: BTreeMap<_, _> = runs.iter().filter_map(|r| Some((r.host_id?, &r.host))).collect();
+        for (id, h) in hosts {
+            let about: Vec<_> =
+                [&h.os, &h.kernel, &h.cpu_model].into_iter().filter(|t| !t.is_empty()).map(String::as_str).collect();
+            let about = if about.is_empty() { "unknown machine".into() } else { about.join(", ") };
+            writeln!(w, " {}", paint(theme::DIM, fit(&format!("Host {id}: {about}"), width.saturating_sub(2))))?;
+        }
     }
     Ok(())
 }
@@ -85,6 +170,9 @@ pub fn list(w: &mut impl Write, runs: &[RunRecord], width: usize) -> io::Result<
                 if on {
                     state = format!("{state}, {word}");
                 }
+            }
+            for mark in &r.marks {
+                state = format!("{state}, {}", mark.mark.as_str());
             }
             vec![
                 format!("#{}", r.id.unwrap_or(0)),
@@ -116,9 +204,10 @@ pub fn comparison(
     (name_b, b): (&str, &[RunRecord]),
     defs: &[&'static Def],
     min_effect: f64,
+    extra: &[String],
     layout: Layout,
 ) -> io::Result<()> {
-    let Layout { width, glyphs: g, .. } = layout;
+    let width = layout.width;
     let title = paint(theme::TITLE, "highwater");
     writeln!(w, "\n {title}  {name_a} ({} runs) compared with {name_b} ({} runs)\n", a.len(), b.len())?;
     let mut rows = Vec::new();
@@ -151,30 +240,27 @@ pub fn comparison(
     }
     writeln!(w)?;
 
-    let mut notes = Vec::new();
+    let mut cautions = Vec::new();
     if a.len().min(b.len()) < 5 {
-        notes.push("fewer than 5 runs on one side: most verdicts will be inconclusive".to_string());
+        cautions.push("fewer than 5 runs on one side: most verdicts will be inconclusive".to_string());
     }
     let differs = |f: fn(&RunRecord) -> String| {
-        let all: std::collections::BTreeSet<_> = a.iter().chain(b).map(f).collect();
+        let all: BTreeSet<_> = a.iter().chain(b).map(f).collect();
         all.len() > 1
     };
     for (what, f) in [
         ("backends", (|r| r.backend.clone()) as fn(&RunRecord) -> String),
         ("sampling intervals", |r| r.interval_ns.to_string()),
         ("machines or kernels", |r| format!("{:?}", r.host)),
+        ("versions of highwater", |r| r.tool_version.clone()),
     ] {
         if differs(f) {
-            notes.push(format!("the runs used different {what}, which can explain a difference"));
+            cautions.push(format!("the runs used different {what}, which can explain a difference"));
         }
     }
-    let failed = a.iter().chain(b).filter(|r| r.partial || r.timed_out).count();
-    if failed > 0 {
-        notes.push(format!("{failed} of the runs were interrupted or timed out"));
-    }
-    for note in notes {
-        writeln!(w, " {} {}", paint(theme::CAUTION, g.warn), fit(&note, width.saturating_sub(4)))?;
-    }
+    cautions.extend(doubts(a.iter().chain(b)));
+    cautions.extend_from_slice(extra);
+    notes(w, &cautions, layout)?;
     let rule =
         format!("a verdict needs a change of at least {min_effect} % that both the interval and a rank test support");
     writeln!(w, " {}\n", paint(theme::DIM, fit(&rule, width.saturating_sub(2))))

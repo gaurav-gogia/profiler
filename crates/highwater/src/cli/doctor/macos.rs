@@ -14,6 +14,10 @@ pub fn frequency(_: &Host) -> Check {
     check("CPU frequency", State::Limited, finding, Some("connect the charger and turn off Low Power Mode"))
 }
 
+pub fn reboot_is_incomplete() -> Option<(&'static str, &'static str)> {
+    None
+}
+
 pub fn load() -> Check {
     let Some(load) = load_average() else {
         return check("Other programs", State::Limited, "the load of the machine cannot be read", None);

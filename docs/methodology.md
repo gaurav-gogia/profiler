@@ -149,6 +149,38 @@ The backend was written without a Mac. Its only tests run on the virtual Macs of
 
 `proc_pid_rusage` reports CPU time in ticks of the Mach clock, and `highwater` converts them. `crates/highwater/tests/macos.rs` checks the design against known workloads. CI runs it on Apple silicon and on Intel.
 
+## Telling boots apart
+
+Checked on 2026-12-29. `highwater` compares an identity of the boot, not the boot time, because the reported boot time can move when the clock is set.
+
+| System | Identity | Status |
+|---|---|---|
+| Linux | `/proc/sys/kernel/random/boot_id`, a random id that the kernel creates once per boot | Changed after `wsl --shutdown` on WSL2, as expected |
+| Windows | `BootId` in the data that Windows shares with every process. [Microsoft](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddk/ns-ntddk-kuser_shared_data) describes it as "incremented for each boot attempt by the OS loader" | Equal for all runs in one boot. Not yet compared across "Restart", "Shut down" with Fast Startup, and hibernation |
+| macOS | `kern.bootsessionuuid` | Tested only in CI |
+
+What a new boot does not guarantee:
+
+- In a virtual machine, the caches of the host survive a reboot of the guest.
+- The state of an SSD, the layout of the file system and the temperature stay as they were.
+- The system itself reads files after a boot, and may load files of programs that are used often.
+
+`highwater` also knows only the runs in its own store. If the inputs are declared with `--input`, it recognizes them by path, size and time of the last change, whatever command reads them. Without that it compares whole commands, and does not notice if another command read the same file.
+
+The reports therefore say "first on this input since boot" or "first of this command since boot", and never "cold".
+
+## Do declared paths change the result?
+
+Checked on 2026-12-29 with 30 pairs of runs in random order. Each pair ran the same workload of 150 ms once with a declared folder of 1000 files and once without. The table shows the median ratio with its 95 % bootstrap interval.
+
+| Metric | Windows 11 | WSL2 |
+|---|---|---|
+| Wall time | +0.01 % (−0.13 to +0.12) | +0.06 % (−0.10 to +0.10) |
+| CPU time | +0.03 % (−0.09 to +0.19) | +0.01 % (−0.03 to +0.07) |
+| RSS peak, tree | 0.00 % (0.00 to 0.00) | +0.09 % (−0.19 to +0.47) |
+
+No effect was found. The workload did not read the declared files, so this does not show what the scan does to a program that starts with cold caches.
+
 ## Status of the accuracy goals
 
 | Goal | Status, on WSL2 and Windows 11 only |

@@ -69,6 +69,10 @@ fn tree_walk() -> Check {
     }
 }
 
+pub fn reboot_is_incomplete() -> Option<(&'static str, &'static str)> {
+    None
+}
+
 pub fn load() -> Check {
     let text = std::fs::read_to_string("/proc/loadavg").unwrap_or_default();
     let load: f64 = text.split(' ').next().and_then(|l| l.parse().ok()).unwrap_or(0.0);

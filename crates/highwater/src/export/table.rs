@@ -44,9 +44,26 @@ pub fn info(r: &RunRecord) -> [String; 13] {
     ]
 }
 
+/// Columns added after version 0.1. They come last, so that older readers keep working.
+pub const CONTEXT: [&str; 4] = ["marks", "config_repeat", "boot_run", "boot_repeat"];
+
+pub fn context(r: &RunRecord) -> [String; 4] {
+    let number = |v: Option<i64>| v.map(|v| v.to_string()).unwrap_or_default();
+    [
+        marks(r),
+        number(r.position.map(|p| p.config_repeat)),
+        number(r.position.and_then(|p| p.boot_run)),
+        number(r.position.and_then(|p| p.boot_repeat)),
+    ]
+}
+
+fn marks(r: &RunRecord) -> String {
+    r.marks.iter().map(|m| m.mark.as_str()).collect::<Vec<_>>().join(" ")
+}
+
 /// Metrics present in at least one run, in report order.
 pub fn used_metrics(runs: &[RunRecord]) -> Vec<&'static Def> {
-    m::ALL.iter().chain(m::LEGACY).copied().filter(|d| runs.iter().any(|r| r.metric(d).is_some())).collect()
+    m::known().filter(|d| runs.iter().any(|r| r.metric(d).is_some())).collect()
 }
 
 /// Keys of all annotations, sorted.
@@ -64,6 +81,7 @@ pub fn csv(runs: &[RunRecord]) -> csv::Result<Vec<u8>> {
     let mut header: Vec<String> = INFO.iter().map(|s| s.to_string()).collect();
     header.extend(defs.iter().flat_map(|d| [d.id.to_string(), format!("{}.quality", d.id)]));
     header.extend(keys.iter().map(|k| format!("note.{k}")));
+    header.extend(CONTEXT.map(String::from));
     out.write_record(&header)?;
     for r in runs {
         let mut row = info(r).to_vec();
@@ -73,6 +91,7 @@ pub fn csv(runs: &[RunRecord]) -> csv::Result<Vec<u8>> {
             row.push(metric.map(|x| x.quality.as_str()).unwrap_or_default().into());
         }
         row.extend(keys.iter().map(|k| r.annotations.get(*k).cloned().unwrap_or_default()));
+        row.extend(context(r));
         out.write_record(&row)?;
     }
     out.into_inner().map_err(|e| e.into_error().into())
@@ -89,7 +108,9 @@ pub fn markdown(runs: &[RunRecord]) -> String {
     out.push('\n');
     for r in runs {
         let id = r.id.map(|i| i.to_string()).unwrap_or_default();
-        out += &format!("| {id} | {} | `{}` |", cell(r.label.as_deref().unwrap_or("")), cell(&r.command()));
+        let label = r.label.as_deref().unwrap_or("");
+        let label = if r.marks.is_empty() { label.into() } else { format!("{label} ({})", marks(r)) };
+        out += &format!("| {id} | {} | `{}` |", cell(label.trim()), cell(&r.command()));
         for d in &defs {
             // The same marks as in the terminal report: ~ sampled, ? estimated.
             out += &match r.metric(d).and_then(|x| Some((x.value()?, x.quality))) {
@@ -121,7 +142,7 @@ mod tests {
         };
         let text = String::from_utf8(csv(std::slice::from_ref(&run)).unwrap()).unwrap();
         assert!(text.contains("\"a,b\""), "{text}");
-        assert!(text.trim_end().ends_with("2000000000,exact,,unavailable"), "{text}");
+        assert!(text.trim_end().ends_with("2000000000,exact,,unavailable,,,,"), "{text}");
         let md = markdown(&[run]);
         assert!(md.contains("| 2.000 s | n/a |"), "{md}");
     }

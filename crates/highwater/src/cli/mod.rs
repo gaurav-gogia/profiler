@@ -2,10 +2,13 @@
 mod calibrate;
 mod data;
 mod doctor;
+mod marks;
+mod measure;
+mod query;
 mod run;
 
 use crate::platform::Error;
-use crate::store::StoreError;
+use crate::store::{Store, StoreError};
 use crate::ui::term;
 use crate::ui::theme::{self, Glyphs};
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
@@ -51,7 +54,9 @@ enum Commands {
     List(data::ListArgs),
     Export(data::ExportArgs),
     Import(data::ImportArgs),
-    Annotate(data::AnnotateArgs),
+    Annotate(marks::AnnotateArgs),
+    Mark(marks::MarkArgs),
+    Tag(marks::TagArgs),
     Calibrate(Box<calibrate::CalibrateArgs>),
     /// Check what this machine can measure, and how to fix what it cannot
     Doctor,
@@ -69,6 +74,36 @@ pub struct Output {
     pub verbose: bool,
     pub quiet: bool,
     pub store: PathBuf,
+}
+
+impl Output {
+    pub fn open_store(&self) -> Result<Store, Failure> {
+        Ok(self.announce_upgrade(Store::open(&self.store)?))
+    }
+
+    pub fn create_or_open_store(&self) -> Result<Store, Failure> {
+        Ok(self.announce_upgrade(Store::create_or_open(&self.store)?))
+    }
+
+    pub fn note(&self, text: impl std::fmt::Display) {
+        if !self.quiet {
+            term::status(format_args!("{} note:{:#} {text}", theme::NOTE, theme::NOTE));
+        }
+    }
+
+    fn announce_upgrade(&self, store: Store) -> Store {
+        if let Some(u) = &store.upgraded {
+            self.note(format_args!(
+                "{} was upgraded from schema {} to {}. The original is kept as {}. \
+                 Older versions of highwater cannot open the upgraded file.",
+                self.store.display(),
+                u.from,
+                u.to,
+                u.backup.display()
+            ));
+        }
+        store
+    }
 }
 
 /// A failure with the exit code it maps to and a suggested next step.
@@ -120,6 +155,10 @@ impl From<StoreError> for Failure {
             StoreError::Missing(_) => Some("highwater run creates one; use --store to choose another file"),
             StoreError::Foreign(_) => Some("choose another file with --store"),
             StoreError::TooNew { .. } => Some("update highwater, or choose another file with --store"),
+            StoreError::BackupExists(_) => Some("move or rename that file, then try again; the store is unchanged"),
+            StoreError::Backup { .. } => {
+                Some("the upgrade needs a writable folder and space for one copy; the store is unchanged")
+            }
             StoreError::NoMatch(_) => Some("highwater list shows the stored runs"),
             _ => None,
         };
@@ -158,7 +197,9 @@ pub fn main() -> ExitCode {
         Commands::List(args) => data::list(args, &output).map(i32::from),
         Commands::Export(args) => data::export(args, &output).map(i32::from),
         Commands::Import(args) => data::import(args, &output).map(i32::from),
-        Commands::Annotate(args) => data::annotate(args, &output).map(i32::from),
+        Commands::Annotate(args) => marks::annotate(args, &output).map(i32::from),
+        Commands::Mark(args) => marks::mark(args, &output).map(i32::from),
+        Commands::Tag(args) => marks::tag(args, &output).map(i32::from),
         Commands::Calibrate(args) => calibrate::calibrate(*args, &output).map(i32::from),
         Commands::Doctor => doctor::doctor(&output).map(i32::from),
         Commands::Completions { shell } => {

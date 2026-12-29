@@ -38,7 +38,43 @@ The ids below are used in JSON, in CSV and with `highwater compare --metric`. `h
 
 A dash means `unavailable`.
 
+## Sizes of inputs and outputs
+
+A run has these metrics only if you declare paths with `--input` or `--output`. `highwater` never guesses them from the arguments of the program.
+
+| Metric | Meaning | Quality |
+|---|---|---|
+| `size.input` | Length of all input files before the run | `exact` |
+| `size.output` | Length of all output files after the run, including what was there before | `exact` |
+| `size.output_growth` | The same minus the length before the run | `exact` |
+| `size.output_allocated`, `size.output_growth_allocated` | Space on the disk instead of length | Always `estimated` |
+| `size.growth_per_input` | Output growth / input size | As its parts |
+| `size.saved_pct` | 1 − that ratio, in percent | As its parts |
+| `rate.input` | Input size / wall time | As its parts |
+| `cpu.per_input_byte` | CPU time / input size. Shown per GiB, stored per byte | As its parts |
+| `io.write_amplification` | `io.write_bytes` / output growth. Unavailable on Windows | As its parts |
+
+Several inputs or outputs are added up. The report and JSON also show each path on its own.
+
+When and how the sizes are measured:
+
+- The first scan runs after `--prepare` and directly before the program starts. The second one runs after its last process has ended. Neither is part of any other metric.
+- An output that does not exist yet counts as 0 bytes. An input that does not exist is an error.
+- A size is `estimated` if some entries could not be read or disappeared during the scan, or with `--orphans leave`, because a process may still be writing. If a path cannot be read at all, the size is `unavailable`.
+
+| Case | Length | Space on the disk |
+|---|---|---|
+| Sparse or compressed by the file system | Full length | What the file system reports |
+| Clone or reflink of another file | Full length for each copy | Full for each copy, so the sum is too high |
+| Several hard links to one file | Once per declared path | Once per declared path |
+| Symbolic link or junction | Not followed, 0 bytes. Only the declared path itself may be a link | The same |
+| Directory | Its files count, its own entry does not | The same |
+| Alternate data streams on Windows | Not counted | Not counted |
+
 ## What to watch out for
+
+- **Space on the disk can still change after the run.** Some file systems decide late where to store data, and `highwater` does not force them, because that would disturb the next run.
+- **Scanning a large folder takes time.** With 50,000 to 100,000 small files a scan took about 50 µs per file on Windows and 2.4 µs in WSL2. It also brings names and sizes, but not contents, of the files into memory.
 
 - **Memory charged is not RSS.** On Linux it includes page cache and kernel memory. On Windows it is committed memory, which includes pages the program never touched.
 - **Summed RSS counts shared pages once per process.** For many processes of the same program it is clearly higher than the memory really used.

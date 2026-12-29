@@ -4,9 +4,11 @@ use super::{charts, units};
 use crate::metrics::{self as m, Metric, Quality, Unit};
 use crate::platform::Exit;
 use crate::record::RunRecord;
+use crate::sizes::{Size, State};
 use crate::stats::series::window_rates;
 use anstyle::Style;
 use std::io::{self, Write};
+use std::path::Path;
 
 /// Draws one run.
 pub struct Report<'a>(pub &'a RunRecord);
@@ -122,12 +124,28 @@ impl Report<'_> {
         about.extend(run.id.map(|id| format!("run #{id}")));
         about.extend(run.label.as_ref().map(|l| format!("label {l}")));
         about.extend(run.warmup.then(|| "warmup".to_string()));
+        about
+            .extend(run.position.filter(|p| p.config_repeat > 1).map(|p| format!("identical run {}", p.config_repeat)));
+        about.extend(run.position.and_then(|p| p.boot_repeat).map(|n| {
+            let what = if run.input_key().is_some() { "on this input" } else { "of this command" };
+            match n {
+                1 => format!("first {what} since boot"),
+                n => format!("repeat {} {what} since boot", n - 1),
+            }
+        }));
         about.extend((!run.tags.is_empty()).then(|| format!("tags {}", run.tags.join(" "))));
         about.extend(run.annotations.iter().map(|(k, v)| format!("{k}: {v}")));
         let sep = format!(" {} ", g.dot);
         if !about.is_empty() {
             for line in wrap(&about.join(&sep), width.saturating_sub(2)) {
                 writeln!(w, " {}", paint(theme::DIM, line))?;
+            }
+        }
+
+        for mark in &run.marks {
+            let reason = mark.reason.as_ref().map(|r| format!(": {r}")).unwrap_or_default();
+            for line in wrap(&format!("marked {}{reason}", mark.mark.as_str()), width.saturating_sub(4)) {
+                writeln!(w, " {} {line}", paint(theme::CAUTION, g.warn))?;
             }
         }
 
@@ -152,6 +170,7 @@ impl Report<'_> {
         }
         writeln!(w)?;
         self.table(w, layout)?;
+        self.sizes(w, layout)?;
 
         if width >= 70 && self.0.samples.len() >= 8 {
             self.sparklines(w, layout)?;
@@ -223,6 +242,54 @@ impl Report<'_> {
         writeln!(w)
     }
 
+    /// One line per declared path. Its totals are metrics in the table above.
+    fn sizes(&self, w: &mut impl Write, layout: Layout) -> io::Result<()> {
+        /// All columns except the path, at their usual width.
+        const OTHER_COLUMNS: usize = 60;
+        let run = self.0;
+        if run.sizes.is_empty() {
+            return Ok(());
+        }
+        // Narrow terminals have no room for the path. Its name is enough there.
+        let room = layout.width.checked_sub(OTHER_COLUMNS).filter(|room| *room >= 12);
+        let total = |s: &Size| match (s.state, s.logical_bytes) {
+            (State::Missing, _) => "missing".into(),
+            (State::Partial, Some(b)) => format!("over {}", units::bytes(b as f64)),
+            (_, Some(b)) => units::bytes(b as f64),
+            (_, None) => "n/a".into(),
+        };
+        let rows: Vec<Vec<String>> = run
+            .sizes
+            .iter()
+            .map(|p| {
+                let incomplete = [p.before.state, p.after.state].contains(&State::Partial);
+                let change = match (p.before.logical_bytes, p.after.logical_bytes) {
+                    _ if incomplete => "n/a".into(),
+                    (Some(a), Some(b)) if a == b => "-".into(),
+                    (Some(a), Some(b)) if b > a => format!("+{}", units::bytes((b - a) as f64)),
+                    (Some(a), Some(b)) => format!("-{}", units::bytes((a - b) as f64)),
+                    _ => "n/a".into(),
+                };
+                let files = p.after.logical_bytes.map_or("n/a".into(), |_| units::count(p.after.files as f64));
+                let name =
+                    if p.name == p.role.as_str() { p.name.clone() } else { format!("{} {}", p.role.as_str(), p.name) };
+                let mut row = vec![fit(&name, 16)];
+                row.extend(room.map(|room| {
+                    let shown = run.cwd.as_ref().and_then(|dir| Path::new(&p.path).strip_prefix(dir).ok());
+                    fit(&shown.map_or(p.path.clone(), |s| s.display().to_string()), room.min(40))
+                }));
+                row.extend([total(&p.before), total(&p.after), change, files]);
+                row
+            })
+            .collect();
+        let mut header = vec!["Sizes"];
+        header.extend(room.map(|_| "Path"));
+        let left = header.len();
+        header.extend(["Before", "After", "Change", "Files"]);
+        super::overview::aligned(w, &header, &rows, left, layout.width)?;
+        writeln!(w)
+    }
+
     fn sparklines(&self, w: &mut impl Write, layout: Layout) -> io::Result<()> {
         let room = (layout.width - 16) / 2;
         let cpu: Vec<_> = self.0.samples.iter().map(|s| (s.t_ns, s.cpu_us as f64)).collect();
@@ -252,6 +319,7 @@ impl Report<'_> {
 mod tests {
     use super::*;
     use crate::platform::Sample;
+    use crate::sizes::{PathSizes, Role};
     use crate::ui::theme::{ASCII, UNICODE};
 
     fn run() -> RunRecord {
@@ -286,8 +354,40 @@ mod tests {
                 "a warning that is long enough to need more than one line on every sensible terminal width".into(),
             ],
             samples: samples.collect(),
+            sizes: sizes(),
             ..Default::default()
         }
+    }
+
+    fn sizes() -> Vec<PathSizes> {
+        let missing = crate::sizes::scan(Path::new("no such path"));
+        let size =
+            |state, bytes: Option<u64>| Size { state, logical_bytes: bytes, files: 1_234_567, ..missing.clone() };
+        let path = |name: &str, role, before, after| PathSizes {
+            name: name.into(),
+            role,
+            path: format!("/a/rather/long/path/to/the/data/of/{name}"),
+            before,
+            after,
+        };
+        let input = size(State::Measured, Some(1023 << 20));
+        vec![
+            path("input", Role::Input, input.clone(), input),
+            path("a_name_that_is_far_too_long", Role::Output, missing.clone(), size(State::Partial, Some(5 << 30))),
+            path("db", Role::Output, size(State::Measured, Some(9)), size(State::Unreadable, None)),
+        ]
+    }
+
+    #[test]
+    fn declared_paths_show_what_is_known() {
+        let text = draw(Layout { width: 120, glyphs: UNICODE, verbose: false });
+        let line = |name: &str| {
+            let found = text.lines().find(|l| l.trim_start().starts_with(name)).unwrap();
+            found.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        assert!(line("input ").ends_with(" 1023.00 MiB 1023.00 MiB - 1,234,567"), "{text}");
+        assert!(line("output a_name").ends_with(" missing over 5.00 GiB n/a 1,234,567"), "{text}");
+        assert!(line("output db").ends_with(" 9 B n/a n/a n/a"), "{text}");
     }
 
     fn draw(layout: Layout) -> String {

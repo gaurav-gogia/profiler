@@ -1,0 +1,225 @@
+//! Options that select stored runs, shared by every command that works on them.
+use super::{Failure, USAGE};
+use crate::record::{MarkKind, RunRecord};
+use crate::store::{BootFilter, ExitFilter, Filter, Query, Selector, Warmup};
+
+pub const SELECTORS: &str = "\
+Selecting runs:
+  42 or #42   the run with this id
+  40..57      all runs from 40 to 57
+  last        the most recent run
+  NAME        runs with this label (label:NAME if it looks like something else)
+  tag:NAME    runs with this tag
+  group:N     all repetitions started by one command
+Several selectors add up. Filters then keep only the runs that fit all of them.
+Warmup runs are left out unless selected by id or with --warmup.";
+
+#[derive(clap::Args)]
+#[command(next_help_heading = "Filters")]
+pub struct Filters {
+    /// Only programs whose name contains this text
+    #[arg(long, value_name = "TEXT")]
+    program: Option<String>,
+    /// Only runs with this label. Repeat it to allow several
+    #[arg(long, value_name = "NAME")]
+    label: Vec<String>,
+    /// Only runs with this tag. Repeat it to require several
+    #[arg(long, value_name = "NAME")]
+    tag: Vec<String>,
+    /// Only runs started at or after this UTC time, for example 2026-12-23
+    #[arg(long, value_name = "DATE", value_parser = date)]
+    since: Option<String>,
+    /// Only runs started before this UTC time
+    #[arg(long, value_name = "DATE", value_parser = date)]
+    until: Option<String>,
+    /// Only runs from this machine; 'highwater list --by host' shows the numbers
+    #[arg(long, value_name = "N")]
+    host: Option<i64>,
+    /// Only runs that succeeded or failed
+    #[arg(long, value_name = "RESULT", value_enum, default_value = "any", hide_default_value = true)]
+    exit: ExitFilter,
+    /// Only runs that have this note, with this value if one is given (repeatable)
+    #[arg(long, value_name = "KEY[=VALUE]", value_parser = note_filter)]
+    note: Vec<(String, Option<String>)>,
+    /// Only the first run of each command, or on each declared input, since the machine was
+    /// booted, or only later ones
+    #[arg(long, value_name = "WHICH", value_enum)]
+    boot: Option<BootFilter>,
+    /// What to do with warmup runs
+    #[arg(long, value_name = "HOW", value_enum)]
+    warmup: Option<Warmup>,
+}
+
+/// Dates are compared as text, so anything else would silently select the wrong runs.
+fn date(s: &str) -> Result<String, String> {
+    let shape = "0000-00-00T00:00:00";
+    let digits_fit = |s: &str| {
+        s.chars().zip(shape.chars()).all(|(c, expected)| match expected {
+            '0' => c.is_ascii_digit(),
+            'T' => c == 'T' || c == ' ',
+            other => c == other,
+        })
+    };
+    let plain = s.strip_suffix('Z').unwrap_or(s);
+    if plain.len() >= 4 && plain.len() <= shape.len() && digits_fit(plain) {
+        Ok(plain.into())
+    } else {
+        Err("expected a UTC time such as 2026-12-23 or 2026-12-23T10:00".into())
+    }
+}
+
+fn note_filter(s: &str) -> Result<(String, Option<String>), String> {
+    let (key, value) = s.split_once('=').map_or((s, None), |(k, v)| (k, Some(v.to_string())));
+    if key.is_empty() { Err("expected KEY or KEY=VALUE".into()) } else { Ok((key.into(), value)) }
+}
+
+impl Filters {
+    pub fn query(&self, selectors: Vec<Selector>, default: Warmup) -> Query {
+        let warmup = self.warmup.unwrap_or(if selectors.is_empty() { default } else { Warmup::Exclude });
+        Query { selectors, filter: self.filter(), warmup }
+    }
+
+    /// Whether nothing narrows the selection.
+    pub fn is_empty(&self) -> bool {
+        let Filter { program, labels, tags, since, until, host, exit, notes, boot } = self.filter();
+        program.is_none()
+            && labels.is_empty()
+            && tags.is_empty()
+            && since.is_none()
+            && until.is_none()
+            && host.is_none()
+            && exit == ExitFilter::Any
+            && notes.is_empty()
+            && boot.is_none()
+    }
+
+    fn filter(&self) -> Filter {
+        Filter {
+            program: self.program.clone(),
+            labels: self.label.clone(),
+            tags: self.tag.clone(),
+            since: self.since.clone(),
+            until: self.until.clone(),
+            host: self.host,
+            exit: self.exit,
+            notes: self.note.clone(),
+            boot: self.boot,
+        }
+    }
+}
+
+/// For commands that change runs: changing everything needs an explicit choice.
+pub fn required(selectors: &[Selector], filters: &Filters) -> Result<(), Failure> {
+    if selectors.is_empty() && filters.is_empty() {
+        return Err(Failure {
+            message: "no runs selected".into(),
+            hint: Some("name runs such as 42, 40..57 or a label, or give a filter such as --program".into()),
+            code: USAGE,
+        });
+    }
+    Ok(())
+}
+
+/// For commands that calculate with runs.
+#[derive(clap::Args)]
+pub struct Include {
+    /// Also use runs marked faulty or stale
+    #[arg(long, value_name = "MARKS", value_enum, value_delimiter = ',')]
+    include: Vec<MarkKind>,
+}
+
+/// Runs that were left out because of their marks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LeftOut {
+    pub faulty: usize,
+    pub stale: usize,
+}
+
+impl LeftOut {
+    pub fn text(self) -> Option<String> {
+        let parts: Vec<_> = [(self.faulty, "faulty"), (self.stale, "stale")]
+            .into_iter()
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, what)| format!("{n} {what}"))
+            .collect();
+        let total = self.faulty + self.stale;
+        let runs = if total == 1 { "run" } else { "runs" };
+        (total > 0).then(|| format!("{total} {runs} left out: {}; see --include", parts.join(", ")))
+    }
+}
+
+impl std::ops::Add for LeftOut {
+    type Output = LeftOut;
+    fn add(self, other: LeftOut) -> LeftOut {
+        LeftOut { faulty: self.faulty + other.faulty, stale: self.stale + other.stale }
+    }
+}
+
+impl Include {
+    /// Removes marked runs, except those that the user named by id or as `last`.
+    pub fn apply(&self, runs: Vec<RunRecord>, selectors: &[Selector]) -> Result<(Vec<RunRecord>, LeftOut), Failure> {
+        let last = if selectors.contains(&Selector::Last) {
+            runs.iter().rev().find(|r| !r.warmup).and_then(|r| r.id)
+        } else {
+            None
+        };
+        let mut out = LeftOut::default();
+        let kept: Vec<_> = runs
+            .into_iter()
+            .filter(|r| {
+                let named = r.id.is_some_and(|id| last == Some(id) || selectors.contains(&Selector::Run(id)));
+                let counts = |kind| !named && r.has_mark(kind) && !self.include.contains(&kind);
+                let (faulty, stale) = (counts(MarkKind::Faulty), counts(MarkKind::Stale));
+                out.faulty += usize::from(faulty);
+                out.stale += usize::from(stale && !faulty);
+                !faulty && !stale
+            })
+            .collect();
+        if kept.is_empty() && out != LeftOut::default() {
+            return Err(Failure {
+                message: "every matching run is marked faulty or stale".into(),
+                hint: Some("add --include faulty,stale to use them".into()),
+                code: super::INTERNAL,
+            });
+        }
+        Ok((kept, out))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::record::Mark;
+
+    #[test]
+    fn dates() {
+        for good in ["2026", "2026-12-23", "2026-12-23T10:00", "2026-12-23 10:00:01", "2026-12-23T10:00:00Z"] {
+            assert!(date(good).is_ok(), "{good}");
+        }
+        for bad in ["yesterday", "23.12.2026", "202", "2026-12-23T10:00:00+01:00", "2026/12/23", "２０２６"] {
+            assert!(date(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn marked_runs_are_left_out_and_counted_once() {
+        let run = |id, kinds: &[MarkKind]| RunRecord {
+            id: Some(id),
+            marks: kinds.iter().map(|&mark| Mark { mark, reason: None, marked_at: String::new() }).collect(),
+            ..Default::default()
+        };
+        use MarkKind::{Faulty, Stale};
+        let runs = || vec![run(1, &[]), run(2, &[Faulty, Stale]), run(3, &[Stale]), run(4, &[Faulty])];
+        let apply = |include: &[MarkKind], selectors: &[Selector]| {
+            let (kept, out) = Include { include: include.to_vec() }.apply(runs(), selectors).unwrap();
+            (kept.iter().filter_map(|r| r.id).collect::<Vec<_>>(), out)
+        };
+        assert_eq!(apply(&[], &[]), (vec![1], LeftOut { faulty: 2, stale: 1 }));
+        assert_eq!(apply(&[Stale], &[]), (vec![1, 3], LeftOut { faulty: 2, stale: 0 }));
+        assert_eq!(apply(&[Stale, Faulty], &[]).0, [1, 2, 3, 4]);
+        assert_eq!(apply(&[], &[Selector::Run(3), Selector::Last]).0, [1, 3, 4]);
+        let text = LeftOut { faulty: 2, stale: 1 }.text().unwrap();
+        assert!(text.starts_with("3 runs left out: 2 faulty, 1 stale"), "{text}");
+        assert!(Include { include: vec![] }.apply(vec![run(2, &[Faulty])], &[]).is_err());
+    }
+}

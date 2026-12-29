@@ -3,7 +3,6 @@ use crate::engine::{self, RunConfig};
 use crate::metrics::{self as m, Def};
 use crate::platform::{BackendChoice, Exit, LaunchSpec, OrphanPolicy};
 use crate::stats::across::{median, ratio_interval};
-use crate::store::Store;
 use crate::ui::{overview, theme, units};
 use std::ffi::OsString;
 use std::io::Write;
@@ -68,7 +67,7 @@ fn choose(rows: &[Row], max_slowdown: f64) -> Option<u64> {
 }
 
 pub fn calibrate(args: CalibrateArgs, output: &Output) -> Result<u8, Failure> {
-    let mut store = Store::create_or_open(&output.store)?;
+    let mut store = output.create_or_open_store()?;
     let program = args.command[0].to_string_lossy().into_owned();
     let mut levels: Vec<Level> = INTERVALS_MS.iter().map(|_| Level::default()).collect();
     let total = args.runs as usize * INTERVALS_MS.len();

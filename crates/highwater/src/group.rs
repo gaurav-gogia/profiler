@@ -1,0 +1,157 @@
+//! Splits runs into groups by what is known about them.
+use crate::record::RunRecord;
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::str::FromStr;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Key {
+    Label,
+    Program,
+    /// Program, arguments, directory and content of the declared inputs: identical runs.
+    Command,
+    Host,
+    Boot,
+    Note(String),
+}
+
+impl FromStr for Key {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Key, String> {
+        Ok(match s {
+            "label" => Key::Label,
+            "program" => Key::Program,
+            "command" => Key::Command,
+            "host" => Key::Host,
+            "boot" => Key::Boot,
+            _ => match s.split_once(':') {
+                Some(("note", key)) if !key.is_empty() => Key::Note(key.into()),
+                _ => return Err("expected label, program, command, host, boot or note:KEY".into()),
+            },
+        })
+    }
+}
+
+impl Key {
+    pub fn heading(&self) -> &str {
+        match self {
+            Key::Label => "Label",
+            Key::Program => "Program",
+            Key::Command => "Command",
+            Key::Host => "Host",
+            Key::Boot => "Boot",
+            Key::Note(key) => key,
+        }
+    }
+
+    fn value(&self, run: &RunRecord) -> Value {
+        let text = |t: Option<&String>| t.map_or(Value::Missing, |t| Value::Text(t.clone()));
+        match self {
+            Key::Label => text(run.label.as_ref()),
+            Key::Program => Value::Text(run.program.clone()),
+            Key::Command => {
+                let (program, args, cwd) = (run.program.clone(), run.args.clone(), run.cwd.clone());
+                Value::Command { program, args, cwd, input: run.input_key() }
+            }
+            Key::Host => run.host_id.map_or(Value::Missing, Value::Host),
+            Key::Boot => text(run.boot.as_ref().and_then(|b| b.id.as_ref())),
+            Key::Note(key) => text(run.annotations.get(key)),
+        }
+    }
+}
+
+/// Ordered, so that the same runs always give the same list of groups.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Value {
+    Missing,
+    Text(String),
+    Command { program: String, args: Vec<String>, cwd: Option<String>, input: Option<String> },
+    Host(i64),
+}
+
+impl std::fmt::Display for Value {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Value::Missing => write!(f, "-"),
+            Value::Text(t) => write!(f, "{t}"),
+            Value::Command { program, args, .. } => {
+                let name = Path::new(program).file_name().map_or(program.into(), |n| n.to_string_lossy());
+                write!(f, "{name}")?;
+                args.iter().try_for_each(|a| write!(f, " {a}"))
+            }
+            Value::Host(id) => write!(f, "{id}"),
+        }
+    }
+}
+
+pub struct Group<'a> {
+    /// One per key.
+    pub values: Vec<Value>,
+    /// In the order they were given.
+    pub runs: Vec<&'a RunRecord>,
+}
+
+pub fn group<'a>(runs: &'a [RunRecord], keys: &[Key]) -> Vec<Group<'a>> {
+    let mut groups: BTreeMap<Vec<Value>, Vec<&RunRecord>> = BTreeMap::new();
+    for run in runs {
+        groups.entry(keys.iter().map(|k| k.value(run)).collect()).or_default().push(run);
+    }
+    groups.into_iter().map(|(values, runs)| Group { values, runs }).collect()
+}
+
+/// The text of every group. Commands that would look the same are written in full.
+pub fn names(groups: &[Group]) -> Vec<Vec<String>> {
+    let short: Vec<Vec<String>> = groups.iter().map(|g| g.values.iter().map(Value::to_string).collect()).collect();
+    let mut seen: BTreeMap<&[String], usize> = BTreeMap::new();
+    short.iter().for_each(|names| *seen.entry(names).or_default() += 1);
+    let full = |value: &Value| match value {
+        Value::Command { program, args, cwd, input } => {
+            let on = input.as_ref().map(|key| format!(" on {key}")).unwrap_or_default();
+            format!("{program} {args:?} in {}{on}", cwd.as_deref().unwrap_or("an unknown directory"))
+        }
+        other => other.to_string(),
+    };
+    let name = |(g, names): (&Group, &Vec<String>)| {
+        if seen[&names[..]] > 1 { g.values.iter().map(full).collect() } else { names.clone() }
+    };
+    groups.iter().zip(&short).map(name).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(label: Option<&str>, args: &[&str], cwd: &str) -> RunRecord {
+        RunRecord {
+            label: label.map(Into::into),
+            program: "p".into(),
+            args: args.iter().map(|a| a.to_string()).collect(),
+            cwd: Some(cwd.into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn groups_by_several_keys_in_a_fixed_order() {
+        let runs = [run(Some("b"), &["1"], "/x"), run(None, &["1"], "/x"), run(Some("b"), &["1"], "/x")];
+        let groups = group(&runs, &[Key::Label, Key::Program]);
+        assert_eq!(names(&groups), [["-", "p"], ["b", "p"]]);
+        assert_eq!(groups.iter().map(|g| g.runs.len()).collect::<Vec<_>>(), [1, 2]);
+    }
+
+    #[test]
+    fn commands_that_look_the_same_stay_apart() {
+        let runs = [run(None, &["a b"], "/x"), run(None, &["a", "b"], "/x"), run(None, &["c"], "/x")];
+        assert_eq!(group(&runs, &[Key::Command]).len(), 3);
+        let runs = [run(None, &["1"], "/x"), run(None, &["1"], "/y"), run(None, &["2"], "/x")];
+        assert_eq!(names(&group(&runs, &[Key::Command])), [["p [\"1\"] in /x"], ["p [\"1\"] in /y"], ["p 2"]]);
+    }
+
+    #[test]
+    fn keys() {
+        assert_eq!("note:a:b".parse(), Ok(Key::Note("a:b".into())));
+        for wrong in ["", "note:", "tag", "Label"] {
+            assert!(wrong.parse::<Key>().is_err(), "{wrong}");
+        }
+    }
+}

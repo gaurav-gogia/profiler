@@ -1,0 +1,3275 @@
+{
+  "schema_version": 1,
+  "runs": [
+    {
+      "id": 1,
+      "group": 1,
+      "warmup": true,
+      "label": "base",
+      "tags": [
+        "t1"
+      ],
+      "annotations": {
+        "Size in DB": "42"
+      },
+      "started_at": "2026-12-29T13:50:14.2320536Z",
+      "program": "ping",
+      "args": [
+        "-n",
+        "2",
+        "127.0.0.1"
+      ],
+      "cwd": "O:\\tmp\\hwfix",
+      "env_names": [],
+      "backend": "job",
+      "interval_ns": 10000000,
+      "exit": {
+        "code": 0
+      },
+      "timed_out": false,
+      "partial": false,
+      "tool_version": "0.1.0",
+      "host": {
+        "os": "Windows 11 Pro 26H2",
+        "kernel": "10.0.26300",
+        "cpu_model": "AMD Ryzen 9 5980HS with Radeon Graphics",
+        "cpus": 16,
+        "governor": "Silent",
+        "virtual_machine": false
+      },
+      "metrics": {
+        "time.wall": {
+          "value": 1035494800,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "monotonic clock"
+        },
+        "time.spawn": {
+          "value": 7100,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "monotonic clock"
+        },
+        "cpu.total": {
+          "value": 22062000,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "process cycle counters"
+        },
+        "cpu.user": {
+          "value": null,
+          "unit": "nanoseconds",
+          "quality": "unavailable",
+          "reason": "too little CPU time to tell user and system time apart"
+        },
+        "cpu.system": {
+          "value": null,
+          "unit": "nanoseconds",
+          "quality": "unavailable",
+          "reason": "too little CPU time to tell user and system time apart"
+        },
+        "cpu.avg_cores": {
+          "value": 0.021305756436439855,
+          "unit": "cores",
+          "quality": "exact",
+          "source": "CPU time / wall time"
+        },
+        "cpu.avg_machine_pct": {
+          "value": 0.1331609777277491,
+          "unit": "percent",
+          "quality": "exact",
+          "source": "CPU time / wall time / CPUs"
+        },
+        "cpu.peak_cores": {
+          "value": 0.16596222421690715,
+          "unit": "cores",
+          "quality": "sampled",
+          "source": "cycle counters, 100 ms windows"
+        },
+        "cpu.p50_cores": {
+          "value": 0.0,
+          "unit": "cores",
+          "quality": "sampled",
+          "source": "cycle counters, 100 ms windows"
+        },
+        "cpu.p95_cores": {
+          "value": 0.16596222421690715,
+          "unit": "cores",
+          "quality": "sampled",
+          "source": "cycle counters, 100 ms windows"
+        },
+        "cpu.p99_cores": {
+          "value": 0.16596222421690715,
+          "unit": "cores",
+          "quality": "sampled",
+          "source": "cycle counters, 100 ms windows"
+        },
+        "mem.cgroup_peak": {
+          "value": 1101824,
+          "unit": "bytes",
+          "quality": "exact",
+          "source": "job peak commit"
+        },
+        "mem.swap_peak": {
+          "value": null,
+          "unit": "bytes",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "rss.tree_peak": {
+          "value": 5697536,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "process working sets"
+        },
+        "rss.tree_avg": {
+          "value": 5688238.30087543,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "process working sets"
+        },
+        "rss.tree_p95": {
+          "value": 5697536,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "process working sets"
+        },
+        "rss.process_peak": {
+          "value": 5959680,
+          "unit": "bytes",
+          "quality": "exact",
+          "source": "peak working set"
+        },
+        "tasks.peak": {
+          "value": 6,
+          "unit": "count",
+          "quality": "sampled",
+          "source": "thread enumeration"
+        },
+        "tasks.avg": {
+          "value": 5.902290793068975,
+          "unit": "count",
+          "quality": "sampled",
+          "source": "thread enumeration"
+        },
+        "procs.peak": {
+          "value": 1,
+          "unit": "count",
+          "quality": "sampled",
+          "source": "job process list"
+        },
+        "procs.avg": {
+          "value": 1,
+          "unit": "count",
+          "quality": "sampled",
+          "source": "job process list"
+        },
+        "io.rchar": {
+          "value": 0,
+          "unit": "bytes",
+          "quality": "exact",
+          "source": "job IO counters"
+        },
+        "io.wchar": {
+          "value": 331,
+          "unit": "bytes",
+          "quality": "exact",
+          "source": "job IO counters"
+        },
+        "io.syscr": {
+          "value": 0,
+          "unit": "count",
+          "quality": "exact",
+          "source": "job IO counters"
+        },
+        "io.syscw": {
+          "value": 12,
+          "unit": "count",
+          "quality": "exact",
+          "source": "job IO counters"
+        },
+        "io.read_bytes": {
+          "value": null,
+          "unit": "bytes",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "io.write_bytes": {
+          "value": null,
+          "unit": "bytes",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "io.read_rate_avg": {
+          "value": 0.0,
+          "unit": "bytes_per_second",
+          "quality": "exact",
+          "source": "syscall bytes / wall time"
+        },
+        "io.write_rate_avg": {
+          "value": 319.65394707921274,
+          "unit": "bytes_per_second",
+          "quality": "exact",
+          "source": "syscall bytes / wall time"
+        },
+        "io.read_rate_peak": {
+          "value": 0.0,
+          "unit": "bytes_per_second",
+          "quality": "estimated",
+          "source": "job IO counters, 100 ms windows"
+        },
+        "io.write_rate_peak": {
+          "value": 1638.215859030837,
+          "unit": "bytes_per_second",
+          "quality": "estimated",
+          "source": "job IO counters, 100 ms windows"
+        },
+        "faults.total": {
+          "value": 1508,
+          "unit": "count",
+          "quality": "exact",
+          "source": "job accounting"
+        },
+        "faults.minor": {
+          "value": null,
+          "unit": "count",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "faults.major": {
+          "value": null,
+          "unit": "count",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "ctxsw.voluntary": {
+          "value": null,
+          "unit": "count",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "ctxsw.involuntary": {
+          "value": null,
+          "unit": "count",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "oom.kills": {
+          "value": null,
+          "unit": "count",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "sampling.count": {
+          "value": 31,
+          "unit": "count",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "sampling.interval_requested": {
+          "value": 10000000,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "settings"
+        },
+        "sampling.interval_achieved": {
+          "value": 33989393.333333336,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "sampling.late_p99": {
+          "value": 590100,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "sampling.late_max": {
+          "value": 1337400,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "sampling.missed": {
+          "value": 0,
+          "unit": "count",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "profiler.cpu": {
+          "value": 13241261,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "process CPU clock"
+        },
+        "profiler.cpu_core_pct": {
+          "value": 1.2787375658477473,
+          "unit": "percent",
+          "quality": "exact",
+          "source": "process CPU clock"
+        },
+        "profiler.sample_cost_p50": {
+          "value": 398200,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "profiler.sample_cost_p99": {
+          "value": 654700,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "profiler.rss_peak": {
+          "value": 7897088,
+          "unit": "bytes",
+          "quality": "exact",
+          "source": "peak working set"
+        }
+      },
+      "warnings": [],
+      "samples": [
+        {
+          "t_ns": 10265600,
+          "late_ns": 467800,
+          "cpu_us": 11240,
+          "mem_bytes": 884736,
+          "tasks": 4,
+          "procs": 1,
+          "rss_bytes": 4739072,
+          "rchar": 0,
+          "wchar": 0
+        },
+        {
+          "t_ns": 30048700,
+          "late_ns": 281600,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 4,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 49867000,
+          "late_ns": 100500,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 4,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 70296500,
+          "late_ns": 520400,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 90234600,
+          "late_ns": 465800,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 110181700,
+          "late_ns": 410300,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 130364000,
+          "late_ns": 590100,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 149961900,
+          "late_ns": 194000,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 179920500,
+          "late_ns": 155100,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 210076200,
+          "late_ns": 310700,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 240138100,
+          "late_ns": 371200,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 270079600,
+          "late_ns": 311600,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 300004200,
+          "late_ns": 237700,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 329988700,
+          "late_ns": 220700,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 349976900,
+          "late_ns": 210800,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 380131700,
+          "late_ns": 365700,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 410103900,
+          "late_ns": 337400,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 449872500,
+          "late_ns": 106100,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 489958200,
+          "late_ns": 193100,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 530181200,
+          "late_ns": 414900,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 570254700,
+          "late_ns": 487300,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 610033500,
+          "late_ns": 266400,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 650082500,
+          "late_ns": 314700,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 689928300,
+          "late_ns": 161100,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 740318700,
+          "late_ns": 550600,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 790203700,
+          "late_ns": 435100,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 839801700,
+          "late_ns": 35400,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 890214800,
+          "late_ns": 448700,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 939839300,
+          "late_ns": 72100,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 990188400,
+          "late_ns": 423000,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 1029947400,
+          "late_ns": 181700,
+          "cpu_us": 18286,
+          "mem_bytes": 1101824,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5697536,
+          "rchar": 0,
+          "wchar": 93
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "group": 1,
+      "warmup": false,
+      "label": "base",
+      "tags": [
+        "t1"
+      ],
+      "annotations": {
+        "Original File Size": "1.5 GB",
+        "Size in DB": "42"
+      },
+      "started_at": "2026-12-29T13:50:15.3239787Z",
+      "program": "ping",
+      "args": [
+        "-n",
+        "2",
+        "127.0.0.1"
+      ],
+      "cwd": "O:\\tmp\\hwfix",
+      "env_names": [],
+      "backend": "job",
+      "interval_ns": 10000000,
+      "exit": {
+        "code": 0
+      },
+      "timed_out": false,
+      "partial": false,
+      "tool_version": "0.1.0",
+      "host": {
+        "os": "Windows 11 Pro 26H2",
+        "kernel": "10.0.26300",
+        "cpu_model": "AMD Ryzen 9 5980HS with Radeon Graphics",
+        "cpus": 16,
+        "governor": "Silent",
+        "virtual_machine": false
+      },
+      "metrics": {
+        "time.wall": {
+          "value": 1023409400,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "monotonic clock"
+        },
+        "time.spawn": {
+          "value": 4500,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "monotonic clock"
+        },
+        "cpu.total": {
+          "value": 19817000,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "process cycle counters"
+        },
+        "cpu.user": {
+          "value": null,
+          "unit": "nanoseconds",
+          "quality": "unavailable",
+          "reason": "too little CPU time to tell user and system time apart"
+        },
+        "cpu.system": {
+          "value": null,
+          "unit": "nanoseconds",
+          "quality": "unavailable",
+          "reason": "too little CPU time to tell user and system time apart"
+        },
+        "cpu.avg_cores": {
+          "value": 0.019363707231924977,
+          "unit": "cores",
+          "quality": "exact",
+          "source": "CPU time / wall time"
+        },
+        "cpu.avg_machine_pct": {
+          "value": 0.1210231701995311,
+          "unit": "percent",
+          "quality": "exact",
+          "source": "CPU time / wall time / CPUs"
+        },
+        "cpu.peak_cores": {
+          "value": 0.1488172025872417,
+          "unit": "cores",
+          "quality": "sampled",
+          "source": "cycle counters, 100 ms windows"
+        },
+        "cpu.p50_cores": {
+          "value": 0.0,
+          "unit": "cores",
+          "quality": "sampled",
+          "source": "cycle counters, 100 ms windows"
+        },
+        "cpu.p95_cores": {
+          "value": 0.1488172025872417,
+          "unit": "cores",
+          "quality": "sampled",
+          "source": "cycle counters, 100 ms windows"
+        },
+        "cpu.p99_cores": {
+          "value": 0.1488172025872417,
+          "unit": "cores",
+          "quality": "sampled",
+          "source": "cycle counters, 100 ms windows"
+        },
+        "mem.cgroup_peak": {
+          "value": 1064960,
+          "unit": "bytes",
+          "quality": "exact",
+          "source": "job peak commit"
+        },
+        "mem.swap_peak": {
+          "value": null,
+          "unit": "bytes",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "rss.tree_peak": {
+          "value": 5656576,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "process working sets"
+        },
+        "rss.tree_avg": {
+          "value": 5652669.109820854,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "process working sets"
+        },
+        "rss.tree_p95": {
+          "value": 5656576,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "process working sets"
+        },
+        "rss.process_peak": {
+          "value": 5935104,
+          "unit": "bytes",
+          "quality": "exact",
+          "source": "peak working set"
+        },
+        "tasks.peak": {
+          "value": 5,
+          "unit": "count",
+          "quality": "sampled",
+          "source": "thread enumeration"
+        },
+        "tasks.avg": {
+          "value": 4.890203345063645,
+          "unit": "count",
+          "quality": "sampled",
+          "source": "thread enumeration"
+        },
+        "procs.peak": {
+          "value": 1,
+          "unit": "count",
+          "quality": "sampled",
+          "source": "job process list"
+        },
+        "procs.avg": {
+          "value": 1,
+          "unit": "count",
+          "quality": "sampled",
+          "source": "job process list"
+        },
+        "io.rchar": {
+          "value": 0,
+          "unit": "bytes",
+          "quality": "exact",
+          "source": "job IO counters"
+        },
+        "io.wchar": {
+          "value": 331,
+          "unit": "bytes",
+          "quality": "exact",
+          "source": "job IO counters"
+        },
+        "io.syscr": {
+          "value": 0,
+          "unit": "count",
+          "quality": "exact",
+          "source": "job IO counters"
+        },
+        "io.syscw": {
+          "value": 12,
+          "unit": "count",
+          "quality": "exact",
+          "source": "job IO counters"
+        },
+        "io.read_bytes": {
+          "value": null,
+          "unit": "bytes",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "io.write_bytes": {
+          "value": null,
+          "unit": "bytes",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "io.read_rate_avg": {
+          "value": 0.0,
+          "unit": "bytes_per_second",
+          "quality": "exact",
+          "source": "syscall bytes / wall time"
+        },
+        "io.write_rate_avg": {
+          "value": 323.4287275453987,
+          "unit": "bytes_per_second",
+          "quality": "exact",
+          "source": "syscall bytes / wall time"
+        },
+        "io.read_rate_peak": {
+          "value": 0.0,
+          "unit": "bytes_per_second",
+          "quality": "estimated",
+          "source": "job IO counters, 100 ms windows"
+        },
+        "io.write_rate_peak": {
+          "value": 2308.2749718012205,
+          "unit": "bytes_per_second",
+          "quality": "estimated",
+          "source": "job IO counters, 100 ms windows"
+        },
+        "faults.total": {
+          "value": 1502,
+          "unit": "count",
+          "quality": "exact",
+          "source": "job accounting"
+        },
+        "faults.minor": {
+          "value": null,
+          "unit": "count",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "faults.major": {
+          "value": null,
+          "unit": "count",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "ctxsw.voluntary": {
+          "value": null,
+          "unit": "count",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "ctxsw.involuntary": {
+          "value": null,
+          "unit": "count",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "oom.kills": {
+          "value": null,
+          "unit": "count",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "sampling.count": {
+          "value": 39,
+          "unit": "count",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "sampling.interval_requested": {
+          "value": 10000000,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "settings"
+        },
+        "sampling.interval_achieved": {
+          "value": 26317334.210526317,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "sampling.late_p99": {
+          "value": 1267500,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "sampling.late_max": {
+          "value": 1267500,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "sampling.missed": {
+          "value": 0,
+          "unit": "count",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "profiler.cpu": {
+          "value": 14211439,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "process CPU clock"
+        },
+        "profiler.cpu_core_pct": {
+          "value": 1.3886367469362701,
+          "unit": "percent",
+          "quality": "exact",
+          "source": "process CPU clock"
+        },
+        "profiler.sample_cost_p50": {
+          "value": 186900,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "profiler.sample_cost_p99": {
+          "value": 768000,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "profiler.rss_peak": {
+          "value": 8167424,
+          "unit": "bytes",
+          "quality": "exact",
+          "source": "peak working set"
+        }
+      },
+      "warnings": [],
+      "samples": [
+        {
+          "t_ns": 10423300,
+          "late_ns": 538100,
+          "cpu_us": 11567,
+          "mem_bytes": 876544,
+          "tasks": 3,
+          "procs": 1,
+          "rss_bytes": 4841472,
+          "rchar": 0,
+          "wchar": 0
+        },
+        {
+          "t_ns": 20010100,
+          "late_ns": 125300,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 3,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 30227100,
+          "late_ns": 343500,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 3,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 39985600,
+          "late_ns": 102200,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 3,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 50047400,
+          "late_ns": 163600,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 3,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 60365600,
+          "late_ns": 481600,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 3,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 70284100,
+          "late_ns": 400600,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 80037100,
+          "late_ns": 153400,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 90274400,
+          "late_ns": 390200,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 100384900,
+          "late_ns": 501300,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 109974100,
+          "late_ns": 88600,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 130397900,
+          "late_ns": 514300,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 150365000,
+          "late_ns": 482000,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 170230800,
+          "late_ns": 254200,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 190306900,
+          "late_ns": 420100,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 210434900,
+          "late_ns": 544500,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 230166600,
+          "late_ns": 281700,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 250015500,
+          "late_ns": 125700,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 290538700,
+          "late_ns": 647000,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 320307200,
+          "late_ns": 415500,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 350164000,
+          "late_ns": 278800,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 380367600,
+          "late_ns": 323300,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 420418700,
+          "late_ns": 526500,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 460317200,
+          "late_ns": 429900,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 499940400,
+          "late_ns": 54600,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 540114200,
+          "late_ns": 224600,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 580174800,
+          "late_ns": 283900,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 610007000,
+          "late_ns": 120000,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 650400500,
+          "late_ns": 513200,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 690097700,
+          "late_ns": 209800,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 730278600,
+          "late_ns": 388300,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 771157600,
+          "late_ns": 1267500,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 810301600,
+          "late_ns": 410000,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 850059400,
+          "late_ns": 170800,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 890280900,
+          "late_ns": 389700,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 920302100,
+          "late_ns": 389300,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 950498600,
+          "late_ns": 607600,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 980281800,
+          "late_ns": 390200,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 1010482000,
+          "late_ns": 592400,
+          "cpu_us": 14939,
+          "mem_bytes": 1048576,
+          "tasks": 5,
+          "procs": 1,
+          "rss_bytes": 5656576,
+          "rchar": 0,
+          "wchar": 93
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "group": 1,
+      "warmup": false,
+      "label": "base",
+      "tags": [
+        "t1"
+      ],
+      "annotations": {
+        "Size in DB": "42"
+      },
+      "started_at": "2026-12-29T13:50:16.4023213Z",
+      "program": "ping",
+      "args": [
+        "-n",
+        "2",
+        "127.0.0.1"
+      ],
+      "cwd": "O:\\tmp\\hwfix",
+      "env_names": [],
+      "backend": "job",
+      "interval_ns": 10000000,
+      "exit": {
+        "code": 0
+      },
+      "timed_out": false,
+      "partial": false,
+      "tool_version": "0.1.0",
+      "host": {
+        "os": "Windows 11 Pro 26H2",
+        "kernel": "10.0.26300",
+        "cpu_model": "AMD Ryzen 9 5980HS with Radeon Graphics",
+        "cpus": 16,
+        "governor": "Silent",
+        "virtual_machine": false
+      },
+      "metrics": {
+        "time.wall": {
+          "value": 1021358900,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "monotonic clock"
+        },
+        "time.spawn": {
+          "value": 7100,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "monotonic clock"
+        },
+        "cpu.total": {
+          "value": 20329000,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "process cycle counters"
+        },
+        "cpu.user": {
+          "value": null,
+          "unit": "nanoseconds",
+          "quality": "unavailable",
+          "reason": "too little CPU time to tell user and system time apart"
+        },
+        "cpu.system": {
+          "value": null,
+          "unit": "nanoseconds",
+          "quality": "unavailable",
+          "reason": "too little CPU time to tell user and system time apart"
+        },
+        "cpu.avg_cores": {
+          "value": 0.019903875121663892,
+          "unit": "cores",
+          "quality": "exact",
+          "source": "CPU time / wall time"
+        },
+        "cpu.avg_machine_pct": {
+          "value": 0.12439921951039933,
+          "unit": "percent",
+          "quality": "exact",
+          "source": "CPU time / wall time / CPUs"
+        },
+        "cpu.peak_cores": {
+          "value": 0.0418243288628171,
+          "unit": "cores",
+          "quality": "sampled",
+          "source": "cycle counters, 100 ms windows"
+        },
+        "cpu.p50_cores": {
+          "value": 0.0,
+          "unit": "cores",
+          "quality": "sampled",
+          "source": "cycle counters, 100 ms windows"
+        },
+        "cpu.p95_cores": {
+          "value": 0.11208521883781822,
+          "unit": "cores",
+          "quality": "sampled",
+          "source": "cycle counters, 100 ms windows"
+        },
+        "cpu.p99_cores": {
+          "value": 0.11208521883781822,
+          "unit": "cores",
+          "quality": "sampled",
+          "source": "cycle counters, 100 ms windows"
+        },
+        "mem.cgroup_peak": {
+          "value": 1085440,
+          "unit": "bytes",
+          "quality": "exact",
+          "source": "job peak commit"
+        },
+        "mem.swap_peak": {
+          "value": null,
+          "unit": "bytes",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "rss.tree_peak": {
+          "value": 5668864,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "process working sets"
+        },
+        "rss.tree_avg": {
+          "value": 5643589.477417356,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "process working sets"
+        },
+        "rss.tree_p95": {
+          "value": 5668864,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "process working sets"
+        },
+        "rss.process_peak": {
+          "value": 5931008,
+          "unit": "bytes",
+          "quality": "exact",
+          "source": "peak working set"
+        },
+        "tasks.peak": {
+          "value": 6,
+          "unit": "count",
+          "quality": "sampled",
+          "source": "thread enumeration"
+        },
+        "tasks.avg": {
+          "value": 5.857330559263701,
+          "unit": "count",
+          "quality": "sampled",
+          "source": "thread enumeration"
+        },
+        "procs.peak": {
+          "value": 1,
+          "unit": "count",
+          "quality": "sampled",
+          "source": "job process list"
+        },
+        "procs.avg": {
+          "value": 1,
+          "unit": "count",
+          "quality": "sampled",
+          "source": "job process list"
+        },
+        "io.rchar": {
+          "value": 0,
+          "unit": "bytes",
+          "quality": "exact",
+          "source": "job IO counters"
+        },
+        "io.wchar": {
+          "value": 331,
+          "unit": "bytes",
+          "quality": "exact",
+          "source": "job IO counters"
+        },
+        "io.syscr": {
+          "value": 0,
+          "unit": "count",
+          "quality": "exact",
+          "source": "job IO counters"
+        },
+        "io.syscw": {
+          "value": 12,
+          "unit": "count",
+          "quality": "exact",
+          "source": "job IO counters"
+        },
+        "io.read_bytes": {
+          "value": null,
+          "unit": "bytes",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "io.write_bytes": {
+          "value": null,
+          "unit": "bytes",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "io.read_rate_avg": {
+          "value": 0.0,
+          "unit": "bytes_per_second",
+          "quality": "exact",
+          "source": "syscall bytes / wall time"
+        },
+        "io.write_rate_avg": {
+          "value": 324.0780493517019,
+          "unit": "bytes_per_second",
+          "quality": "exact",
+          "source": "syscall bytes / wall time"
+        },
+        "io.read_rate_peak": {
+          "value": 0.0,
+          "unit": "bytes_per_second",
+          "quality": "estimated",
+          "source": "job IO counters, 100 ms windows"
+        },
+        "io.write_rate_peak": {
+          "value": 2131.5182589615565,
+          "unit": "bytes_per_second",
+          "quality": "estimated",
+          "source": "job IO counters, 100 ms windows"
+        },
+        "faults.total": {
+          "value": 1502,
+          "unit": "count",
+          "quality": "exact",
+          "source": "job accounting"
+        },
+        "faults.minor": {
+          "value": null,
+          "unit": "count",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "faults.major": {
+          "value": null,
+          "unit": "count",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "ctxsw.voluntary": {
+          "value": null,
+          "unit": "count",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "ctxsw.involuntary": {
+          "value": null,
+          "unit": "count",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "oom.kills": {
+          "value": null,
+          "unit": "count",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "sampling.count": {
+          "value": 26,
+          "unit": "count",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "sampling.interval_requested": {
+          "value": 10000000,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "settings"
+        },
+        "sampling.interval_achieved": {
+          "value": 39204976,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "sampling.late_p99": {
+          "value": 828200,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "sampling.late_max": {
+          "value": 8788900,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "sampling.missed": {
+          "value": 0,
+          "unit": "count",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "profiler.cpu": {
+          "value": 13720201,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "process CPU clock"
+        },
+        "profiler.cpu_core_pct": {
+          "value": 1.3433280896656405,
+          "unit": "percent",
+          "quality": "exact",
+          "source": "process CPU clock"
+        },
+        "profiler.sample_cost_p50": {
+          "value": 357700,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "profiler.sample_cost_p99": {
+          "value": 685300,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "profiler.rss_peak": {
+          "value": 8183808,
+          "unit": "bytes",
+          "quality": "exact",
+          "source": "peak working set"
+        }
+      },
+      "warnings": [],
+      "samples": [
+        {
+          "t_ns": 10015800,
+          "late_ns": 421700,
+          "cpu_us": 10649,
+          "mem_bytes": 884736,
+          "tasks": 4,
+          "procs": 1,
+          "rss_bytes": 4677632,
+          "rchar": 0,
+          "wchar": 0
+        },
+        {
+          "t_ns": 59998400,
+          "late_ns": 396600,
+          "cpu_us": 15659,
+          "mem_bytes": 1077248,
+          "tasks": 4,
+          "procs": 1,
+          "rss_bytes": 5668864,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 99867000,
+          "late_ns": 267000,
+          "cpu_us": 15659,
+          "mem_bytes": 1077248,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5668864,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 139706200,
+          "late_ns": 112200,
+          "cpu_us": 15659,
+          "mem_bytes": 1077248,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5668864,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 180036000,
+          "late_ns": 436300,
+          "cpu_us": 15659,
+          "mem_bytes": 1077248,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5668864,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 220316300,
+          "late_ns": 722000,
+          "cpu_us": 15659,
+          "mem_bytes": 1077248,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5668864,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 260047600,
+          "late_ns": 453400,
+          "cpu_us": 15659,
+          "mem_bytes": 1077248,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5668864,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 299668800,
+          "late_ns": 74700,
+          "cpu_us": 15659,
+          "mem_bytes": 1077248,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5668864,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 340005000,
+          "late_ns": 406000,
+          "cpu_us": 15659,
+          "mem_bytes": 1077248,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5668864,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 380051900,
+          "late_ns": 452500,
+          "cpu_us": 15659,
+          "mem_bytes": 1077248,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5668864,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 420055900,
+          "late_ns": 461400,
+          "cpu_us": 15659,
+          "mem_bytes": 1077248,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5668864,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 459760900,
+          "late_ns": 168500,
+          "cpu_us": 15659,
+          "mem_bytes": 1077248,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5668864,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 500425800,
+          "late_ns": 828200,
+          "cpu_us": 15659,
+          "mem_bytes": 1077248,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5668864,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 540062100,
+          "late_ns": 465000,
+          "cpu_us": 15659,
+          "mem_bytes": 1077248,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5668864,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 580199300,
+          "late_ns": 600600,
+          "cpu_us": 15659,
+          "mem_bytes": 1077248,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5668864,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 619976200,
+          "late_ns": 371400,
+          "cpu_us": 15659,
+          "mem_bytes": 1077248,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5668864,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 650016500,
+          "late_ns": 414800,
+          "cpu_us": 15659,
+          "mem_bytes": 1077248,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5668864,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 679762800,
+          "late_ns": 164500,
+          "cpu_us": 15659,
+          "mem_bytes": 1077248,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5668864,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 709939300,
+          "late_ns": 343300,
+          "cpu_us": 15659,
+          "mem_bytes": 1077248,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5668864,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 749980300,
+          "late_ns": 384600,
+          "cpu_us": 15659,
+          "mem_bytes": 1077248,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5668864,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 789767500,
+          "late_ns": 168900,
+          "cpu_us": 15659,
+          "mem_bytes": 1077248,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5668864,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 829695600,
+          "late_ns": 99400,
+          "cpu_us": 15659,
+          "mem_bytes": 1077248,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5668864,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 869731100,
+          "late_ns": 133100,
+          "cpu_us": 15659,
+          "mem_bytes": 1077248,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5668864,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 909701400,
+          "late_ns": 108100,
+          "cpu_us": 15659,
+          "mem_bytes": 1077248,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5668864,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 949725900,
+          "late_ns": 131500,
+          "cpu_us": 15659,
+          "mem_bytes": 1077248,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5668864,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 990140200,
+          "late_ns": 534800,
+          "cpu_us": 15659,
+          "mem_bytes": 1077248,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5668864,
+          "rchar": 0,
+          "wchar": 93
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "group": 1,
+      "warmup": false,
+      "label": "base",
+      "tags": [
+        "t1"
+      ],
+      "annotations": {
+        "Size in DB": "42"
+      },
+      "started_at": "2026-12-29T13:50:17.4797769Z",
+      "program": "ping",
+      "args": [
+        "-n",
+        "2",
+        "127.0.0.1"
+      ],
+      "cwd": "O:\\tmp\\hwfix",
+      "env_names": [],
+      "backend": "job",
+      "interval_ns": 10000000,
+      "exit": {
+        "code": 0
+      },
+      "timed_out": false,
+      "partial": false,
+      "tool_version": "0.1.0",
+      "host": {
+        "os": "Windows 11 Pro 26H2",
+        "kernel": "10.0.26300",
+        "cpu_model": "AMD Ryzen 9 5980HS with Radeon Graphics",
+        "cpus": 16,
+        "governor": "Silent",
+        "virtual_machine": false
+      },
+      "metrics": {
+        "time.wall": {
+          "value": 1021862800,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "monotonic clock"
+        },
+        "time.spawn": {
+          "value": 5200,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "monotonic clock"
+        },
+        "cpu.total": {
+          "value": 19705000,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "process cycle counters"
+        },
+        "cpu.user": {
+          "value": null,
+          "unit": "nanoseconds",
+          "quality": "unavailable",
+          "reason": "too little CPU time to tell user and system time apart"
+        },
+        "cpu.system": {
+          "value": null,
+          "unit": "nanoseconds",
+          "quality": "unavailable",
+          "reason": "too little CPU time to tell user and system time apart"
+        },
+        "cpu.avg_cores": {
+          "value": 0.019283410649648856,
+          "unit": "cores",
+          "quality": "exact",
+          "source": "CPU time / wall time"
+        },
+        "cpu.avg_machine_pct": {
+          "value": 0.12052131656030535,
+          "unit": "percent",
+          "quality": "exact",
+          "source": "CPU time / wall time / CPUs"
+        },
+        "cpu.peak_cores": {
+          "value": 0.040404355430294484,
+          "unit": "cores",
+          "quality": "sampled",
+          "source": "cycle counters, 100 ms windows"
+        },
+        "cpu.p50_cores": {
+          "value": 0.0,
+          "unit": "cores",
+          "quality": "sampled",
+          "source": "cycle counters, 100 ms windows"
+        },
+        "cpu.p95_cores": {
+          "value": 0.09874527633246336,
+          "unit": "cores",
+          "quality": "sampled",
+          "source": "cycle counters, 100 ms windows"
+        },
+        "cpu.p99_cores": {
+          "value": 0.09874527633246336,
+          "unit": "cores",
+          "quality": "sampled",
+          "source": "cycle counters, 100 ms windows"
+        },
+        "mem.cgroup_peak": {
+          "value": 1081344,
+          "unit": "bytes",
+          "quality": "exact",
+          "source": "job peak commit"
+        },
+        "mem.swap_peak": {
+          "value": null,
+          "unit": "bytes",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "rss.tree_peak": {
+          "value": 5935104,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "process working sets"
+        },
+        "rss.tree_avg": {
+          "value": 5652132.276388081,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "process working sets"
+        },
+        "rss.tree_p95": {
+          "value": 5664768,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "process working sets"
+        },
+        "rss.process_peak": {
+          "value": 5935104,
+          "unit": "bytes",
+          "quality": "exact",
+          "source": "peak working set"
+        },
+        "tasks.peak": {
+          "value": 6,
+          "unit": "count",
+          "quality": "sampled",
+          "source": "thread enumeration"
+        },
+        "tasks.avg": {
+          "value": 5.871632610720406,
+          "unit": "count",
+          "quality": "sampled",
+          "source": "thread enumeration"
+        },
+        "procs.peak": {
+          "value": 1,
+          "unit": "count",
+          "quality": "sampled",
+          "source": "job process list"
+        },
+        "procs.avg": {
+          "value": 1,
+          "unit": "count",
+          "quality": "sampled",
+          "source": "job process list"
+        },
+        "io.rchar": {
+          "value": 0,
+          "unit": "bytes",
+          "quality": "exact",
+          "source": "job IO counters"
+        },
+        "io.wchar": {
+          "value": 331,
+          "unit": "bytes",
+          "quality": "exact",
+          "source": "job IO counters"
+        },
+        "io.syscr": {
+          "value": 0,
+          "unit": "count",
+          "quality": "exact",
+          "source": "job IO counters"
+        },
+        "io.syscw": {
+          "value": 12,
+          "unit": "count",
+          "quality": "exact",
+          "source": "job IO counters"
+        },
+        "io.read_bytes": {
+          "value": null,
+          "unit": "bytes",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "io.write_bytes": {
+          "value": null,
+          "unit": "bytes",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "io.read_rate_avg": {
+          "value": 0.0,
+          "unit": "bytes_per_second",
+          "quality": "exact",
+          "source": "syscall bytes / wall time"
+        },
+        "io.write_rate_avg": {
+          "value": 323.9182402960554,
+          "unit": "bytes_per_second",
+          "quality": "exact",
+          "source": "syscall bytes / wall time"
+        },
+        "io.read_rate_peak": {
+          "value": 0.0,
+          "unit": "bytes_per_second",
+          "quality": "estimated",
+          "source": "job IO counters, 100 ms windows"
+        },
+        "io.write_rate_peak": {
+          "value": 1986.541598014126,
+          "unit": "bytes_per_second",
+          "quality": "estimated",
+          "source": "job IO counters, 100 ms windows"
+        },
+        "faults.total": {
+          "value": 1502,
+          "unit": "count",
+          "quality": "exact",
+          "source": "job accounting"
+        },
+        "faults.minor": {
+          "value": null,
+          "unit": "count",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "faults.major": {
+          "value": null,
+          "unit": "count",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "ctxsw.voluntary": {
+          "value": null,
+          "unit": "count",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "ctxsw.involuntary": {
+          "value": null,
+          "unit": "count",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "oom.kills": {
+          "value": null,
+          "unit": "count",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "sampling.count": {
+          "value": 23,
+          "unit": "count",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "sampling.interval_requested": {
+          "value": 10000000,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "settings"
+        },
+        "sampling.interval_achieved": {
+          "value": 45899295.45454545,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "sampling.late_p99": {
+          "value": 1189500,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "sampling.late_max": {
+          "value": 1503100,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "sampling.missed": {
+          "value": 0,
+          "unit": "count",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "profiler.cpu": {
+          "value": 13744300,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "process CPU clock"
+        },
+        "profiler.cpu_core_pct": {
+          "value": 1.3450240090939802,
+          "unit": "percent",
+          "quality": "exact",
+          "source": "process CPU clock"
+        },
+        "profiler.sample_cost_p50": {
+          "value": 402600,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "profiler.sample_cost_p99": {
+          "value": 784200,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "profiler.rss_peak": {
+          "value": 8200192,
+          "unit": "bytes",
+          "quality": "exact",
+          "source": "peak working set"
+        }
+      },
+      "warnings": [],
+      "samples": [
+        {
+          "t_ns": 10041200,
+          "late_ns": 526900,
+          "cpu_us": 11004,
+          "mem_bytes": 892928,
+          "tasks": 4,
+          "procs": 1,
+          "rss_bytes": 4759552,
+          "rchar": 0,
+          "wchar": 0
+        },
+        {
+          "t_ns": 50069600,
+          "late_ns": 555900,
+          "cpu_us": 14782,
+          "mem_bytes": 1073152,
+          "tasks": 4,
+          "procs": 1,
+          "rss_bytes": 5664768,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 99636200,
+          "late_ns": 123600,
+          "cpu_us": 14782,
+          "mem_bytes": 1073152,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5664768,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 149698300,
+          "late_ns": 184900,
+          "cpu_us": 14782,
+          "mem_bytes": 1073152,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5664768,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 199691100,
+          "late_ns": 178700,
+          "cpu_us": 14782,
+          "mem_bytes": 1073152,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5664768,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 249747400,
+          "late_ns": 100400,
+          "cpu_us": 14782,
+          "mem_bytes": 1073152,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5664768,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 299605200,
+          "late_ns": 92800,
+          "cpu_us": 14782,
+          "mem_bytes": 1073152,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5664768,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 349606000,
+          "late_ns": 90100,
+          "cpu_us": 14782,
+          "mem_bytes": 1073152,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5664768,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 409959500,
+          "late_ns": 440400,
+          "cpu_us": 14782,
+          "mem_bytes": 1073152,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5664768,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 459584900,
+          "late_ns": 69200,
+          "cpu_us": 14782,
+          "mem_bytes": 1073152,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5664768,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 510061000,
+          "late_ns": 544500,
+          "cpu_us": 14782,
+          "mem_bytes": 1073152,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5664768,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 559911600,
+          "late_ns": 391800,
+          "cpu_us": 14782,
+          "mem_bytes": 1073152,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5664768,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 600100600,
+          "late_ns": 578600,
+          "cpu_us": 14782,
+          "mem_bytes": 1073152,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5664768,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 640107600,
+          "late_ns": 590500,
+          "cpu_us": 14782,
+          "mem_bytes": 1073152,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5664768,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 689741000,
+          "late_ns": 225500,
+          "cpu_us": 14782,
+          "mem_bytes": 1073152,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5664768,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 740374700,
+          "late_ns": 859300,
+          "cpu_us": 14782,
+          "mem_bytes": 1073152,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5664768,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 780701700,
+          "late_ns": 1189500,
+          "cpu_us": 14782,
+          "mem_bytes": 1073152,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5664768,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 819940700,
+          "late_ns": 421500,
+          "cpu_us": 14782,
+          "mem_bytes": 1073152,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5664768,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 860362400,
+          "late_ns": 842700,
+          "cpu_us": 14782,
+          "mem_bytes": 1073152,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5664768,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 900019500,
+          "late_ns": 501100,
+          "cpu_us": 14782,
+          "mem_bytes": 1073152,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5664768,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 939859000,
+          "late_ns": 343500,
+          "cpu_us": 14782,
+          "mem_bytes": 1073152,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5664768,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 980187500,
+          "late_ns": 664200,
+          "cpu_us": 14782,
+          "mem_bytes": 1073152,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5664768,
+          "rchar": 0,
+          "wchar": 93
+        },
+        {
+          "t_ns": 1019825700,
+          "late_ns": 311200,
+          "cpu_us": 17762,
+          "mem_bytes": 1081344,
+          "tasks": 6,
+          "procs": 1,
+          "rss_bytes": 5935104,
+          "rchar": 0,
+          "wchar": 331
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "group": 2,
+      "warmup": false,
+      "label": "other",
+      "tags": [],
+      "annotations": {},
+      "started_at": "2026-12-29T13:50:18.623501Z",
+      "program": "cmd",
+      "args": [
+        "/C",
+        "exit 3"
+      ],
+      "cwd": "O:\\tmp\\hwfix",
+      "env_names": [
+        "TOKEN"
+      ],
+      "backend": "job",
+      "interval_ns": 10000000,
+      "exit": {
+        "code": 3
+      },
+      "timed_out": false,
+      "partial": false,
+      "tool_version": "0.1.0",
+      "host": {
+        "os": "Windows 11 Pro 26H2",
+        "kernel": "10.0.26300",
+        "cpu_model": "AMD Ryzen 9 5980HS with Radeon Graphics",
+        "cpus": 16,
+        "governor": "Silent",
+        "virtual_machine": false
+      },
+      "metrics": {
+        "time.wall": {
+          "value": 30949300,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "monotonic clock"
+        },
+        "time.spawn": {
+          "value": 8700,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "monotonic clock"
+        },
+        "cpu.total": {
+          "value": 29305000,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "process cycle counters"
+        },
+        "cpu.user": {
+          "value": null,
+          "unit": "nanoseconds",
+          "quality": "unavailable",
+          "reason": "too little CPU time to tell user and system time apart"
+        },
+        "cpu.system": {
+          "value": null,
+          "unit": "nanoseconds",
+          "quality": "unavailable",
+          "reason": "too little CPU time to tell user and system time apart"
+        },
+        "cpu.avg_cores": {
+          "value": 0.9468711731767762,
+          "unit": "cores",
+          "quality": "exact",
+          "source": "CPU time / wall time"
+        },
+        "cpu.avg_machine_pct": {
+          "value": 5.917944832354851,
+          "unit": "percent",
+          "quality": "exact",
+          "source": "CPU time / wall time / CPUs"
+        },
+        "cpu.peak_cores": {
+          "value": null,
+          "unit": "cores",
+          "quality": "unavailable",
+          "reason": "the run was shorter than one 100 ms window"
+        },
+        "cpu.p50_cores": {
+          "value": null,
+          "unit": "cores",
+          "quality": "unavailable",
+          "reason": "the run was shorter than one 100 ms window"
+        },
+        "cpu.p95_cores": {
+          "value": null,
+          "unit": "cores",
+          "quality": "unavailable",
+          "reason": "the run was shorter than one 100 ms window"
+        },
+        "cpu.p99_cores": {
+          "value": null,
+          "unit": "cores",
+          "quality": "unavailable",
+          "reason": "the run was shorter than one 100 ms window"
+        },
+        "mem.cgroup_peak": {
+          "value": 7860224,
+          "unit": "bytes",
+          "quality": "exact",
+          "source": "job peak commit"
+        },
+        "mem.swap_peak": {
+          "value": null,
+          "unit": "bytes",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "rss.tree_peak": {
+          "value": 4472832,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "process working sets"
+        },
+        "rss.tree_avg": {
+          "value": 4472832,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "process working sets"
+        },
+        "rss.tree_p95": {
+          "value": 4472832,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "process working sets"
+        },
+        "rss.process_peak": {
+          "value": 8187904,
+          "unit": "bytes",
+          "quality": "exact",
+          "source": "peak working set"
+        },
+        "tasks.peak": {
+          "value": 4,
+          "unit": "count",
+          "quality": "sampled",
+          "source": "thread enumeration"
+        },
+        "tasks.avg": {
+          "value": 4,
+          "unit": "count",
+          "quality": "sampled",
+          "source": "thread enumeration"
+        },
+        "procs.peak": {
+          "value": 1,
+          "unit": "count",
+          "quality": "sampled",
+          "source": "job process list"
+        },
+        "procs.avg": {
+          "value": 1,
+          "unit": "count",
+          "quality": "sampled",
+          "source": "job process list"
+        },
+        "io.rchar": {
+          "value": 0,
+          "unit": "bytes",
+          "quality": "exact",
+          "source": "job IO counters"
+        },
+        "io.wchar": {
+          "value": 0,
+          "unit": "bytes",
+          "quality": "exact",
+          "source": "job IO counters"
+        },
+        "io.syscr": {
+          "value": 0,
+          "unit": "count",
+          "quality": "exact",
+          "source": "job IO counters"
+        },
+        "io.syscw": {
+          "value": 0,
+          "unit": "count",
+          "quality": "exact",
+          "source": "job IO counters"
+        },
+        "io.read_bytes": {
+          "value": null,
+          "unit": "bytes",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "io.write_bytes": {
+          "value": null,
+          "unit": "bytes",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "io.read_rate_avg": {
+          "value": 0.0,
+          "unit": "bytes_per_second",
+          "quality": "exact",
+          "source": "syscall bytes / wall time"
+        },
+        "io.write_rate_avg": {
+          "value": 0.0,
+          "unit": "bytes_per_second",
+          "quality": "exact",
+          "source": "syscall bytes / wall time"
+        },
+        "io.read_rate_peak": {
+          "value": null,
+          "unit": "bytes_per_second",
+          "quality": "unavailable",
+          "reason": "the run was shorter than one 100 ms window"
+        },
+        "io.write_rate_peak": {
+          "value": null,
+          "unit": "bytes_per_second",
+          "quality": "unavailable",
+          "reason": "the run was shorter than one 100 ms window"
+        },
+        "faults.total": {
+          "value": 2267,
+          "unit": "count",
+          "quality": "exact",
+          "source": "job accounting"
+        },
+        "faults.minor": {
+          "value": null,
+          "unit": "count",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "faults.major": {
+          "value": null,
+          "unit": "count",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "ctxsw.voluntary": {
+          "value": null,
+          "unit": "count",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "ctxsw.involuntary": {
+          "value": null,
+          "unit": "count",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "oom.kills": {
+          "value": null,
+          "unit": "count",
+          "quality": "unavailable",
+          "reason": "Windows does not provide it"
+        },
+        "sampling.count": {
+          "value": 1,
+          "unit": "count",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "sampling.interval_requested": {
+          "value": 10000000,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "settings"
+        },
+        "sampling.interval_achieved": {
+          "value": null,
+          "unit": "nanoseconds",
+          "quality": "unavailable",
+          "reason": "fewer than two samples"
+        },
+        "sampling.late_p99": {
+          "value": 138500,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "sampling.late_max": {
+          "value": 300300,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "sampling.missed": {
+          "value": 0,
+          "unit": "count",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "profiler.cpu": {
+          "value": 1320505,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "process CPU clock"
+        },
+        "profiler.cpu_core_pct": {
+          "value": 4.266671621005968,
+          "unit": "percent",
+          "quality": "exact",
+          "source": "process CPU clock"
+        },
+        "profiler.sample_cost_p50": {
+          "value": 495200,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "profiler.sample_cost_p99": {
+          "value": 495200,
+          "unit": "nanoseconds",
+          "quality": "exact",
+          "source": "sampler"
+        },
+        "profiler.rss_peak": {
+          "value": 7872512,
+          "unit": "bytes",
+          "quality": "exact",
+          "source": "peak working set"
+        }
+      },
+      "warnings": [],
+      "samples": [
+        {
+          "t_ns": 9477700,
+          "late_ns": 138500,
+          "cpu_us": 8848,
+          "mem_bytes": 5095424,
+          "tasks": 4,
+          "procs": 1,
+          "rss_bytes": 4472832,
+          "rchar": 0,
+          "wchar": 0
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "group": 3,
+      "warmup": false,
+      "label": "1",
+      "tags": [],
+      "annotations": {
+        "Original File Size": "123456789",
+        "Size in DB": "117.7 MB"
+      },
+      "started_at": "2026-01-30 12:00:01",
+      "program": "./ingest",
+      "args": [
+        "data.csv --fast"
+      ],
+      "cwd": null,
+      "env_names": [],
+      "backend": "python-psutil-legacy",
+      "interval_ns": 100000000,
+      "exit": null,
+      "timed_out": false,
+      "partial": false,
+      "tool_version": "profiler.py",
+      "host": {
+        "os": "",
+        "kernel": "",
+        "cpu_model": "",
+        "cpus": 0,
+        "governor": null,
+        "virtual_machine": false
+      },
+      "metrics": {
+        "legacy.execution_time": {
+          "value": 12345600000,
+          "unit": "nanoseconds",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.cpu_peak": {
+          "value": 87.5,
+          "unit": "percent",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.cpu_avg": {
+          "value": 41.0312,
+          "unit": "percent",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.ram_peak": {
+          "value": 104857600,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.ram_avg": {
+          "value": 73400320,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.threads_peak": {
+          "value": 8,
+          "unit": "count",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.threads_avg": {
+          "value": 5,
+          "unit": "count",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.io_read_peak": {
+          "value": 4096,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.io_read_avg": {
+          "value": 2048,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.io_write_peak": {
+          "value": 1048576,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.io_write_avg": {
+          "value": 524288,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "profiler.py"
+        }
+      },
+      "warnings": [],
+      "samples": []
+    },
+    {
+      "id": 7,
+      "group": 4,
+      "warmup": false,
+      "label": "2",
+      "tags": [],
+      "annotations": {
+        "Original File Size": "0.5"
+      },
+      "started_at": "2026-01-30 12:05:09",
+      "program": "./ingest",
+      "args": [
+        "data.csv"
+      ],
+      "cwd": null,
+      "env_names": [],
+      "backend": "python-psutil-legacy",
+      "interval_ns": 50000000,
+      "exit": null,
+      "timed_out": false,
+      "partial": false,
+      "tool_version": "profiler.py",
+      "host": {
+        "os": "",
+        "kernel": "",
+        "cpu_model": "",
+        "cpus": 0,
+        "governor": null,
+        "virtual_machine": false
+      },
+      "metrics": {
+        "legacy.execution_time": {
+          "value": 9876500000,
+          "unit": "nanoseconds",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.cpu_peak": {
+          "value": 90.0,
+          "unit": "percent",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.cpu_avg": {
+          "value": 44.4444,
+          "unit": "percent",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.ram_peak": {
+          "value": 104857601,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.ram_avg": {
+          "value": 73400321,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.threads_peak": {
+          "value": 9,
+          "unit": "count",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.threads_avg": {
+          "value": 6,
+          "unit": "count",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.io_read_peak": {
+          "value": 4097,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.io_read_avg": {
+          "value": 2049,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.io_write_peak": {
+          "value": 1048577,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.io_write_avg": {
+          "value": 524289,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "profiler.py"
+        }
+      },
+      "warnings": [],
+      "samples": []
+    },
+    {
+      "id": 8,
+      "group": 5,
+      "warmup": false,
+      "label": "3",
+      "tags": [],
+      "annotations": {
+        "Size in DB": "42"
+      },
+      "started_at": "2026-01-31 08:00:00",
+      "program": "python",
+      "args": [],
+      "cwd": null,
+      "env_names": [],
+      "backend": "python-psutil-legacy",
+      "interval_ns": 1000000000,
+      "exit": null,
+      "timed_out": false,
+      "partial": false,
+      "tool_version": "profiler.py",
+      "host": {
+        "os": "",
+        "kernel": "",
+        "cpu_model": "",
+        "cpus": 0,
+        "governor": null,
+        "virtual_machine": false
+      },
+      "metrics": {
+        "legacy.execution_time": {
+          "value": 31200000,
+          "unit": "nanoseconds",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.cpu_peak": {
+          "value": 3.125,
+          "unit": "percent",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.cpu_avg": {
+          "value": 1.5,
+          "unit": "percent",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.ram_peak": {
+          "value": 9000000,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.ram_avg": {
+          "value": 8999999,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.threads_peak": {
+          "value": 1,
+          "unit": "count",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.threads_avg": {
+          "value": 1,
+          "unit": "count",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.io_read_peak": {
+          "value": 0,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.io_read_avg": {
+          "value": 0,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.io_write_peak": {
+          "value": 0,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "profiler.py"
+        },
+        "legacy.io_write_avg": {
+          "value": 0,
+          "unit": "bytes",
+          "quality": "sampled",
+          "source": "profiler.py"
+        }
+      },
+      "warnings": [],
+      "samples": []
+    }
+  ]
+}

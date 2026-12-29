@@ -1,5 +1,5 @@
 //! Excel workbook. Always a new file; existing workbooks are never edited.
-use super::table::{INFO, annotation_keys, info, used_metrics};
+use super::table::{CONTEXT, INFO, annotation_keys, context, info, used_metrics};
 use crate::import::xlsx_legacy::{HEADERS, NOTES, NUMBER_COLUMNS};
 use crate::metrics as m;
 use crate::record::RunRecord;
@@ -51,6 +51,7 @@ fn runs_sheet(ws: &mut Worksheet, runs: &[RunRecord]) -> Result<(), XlsxError> {
     let mut names: Vec<String> = INFO.iter().map(|s| s.to_string()).collect();
     names.extend(defs.iter().map(|d| format!("{} ({})", d.label, d.unit.as_str().replace('_', " "))));
     names.extend(keys.iter().map(|k| k.to_string()));
+    names.extend(CONTEXT.map(String::from));
     header(ws, &names)?;
     for (row, r) in (1..).zip(runs) {
         for (col, v) in (0..).zip(info(r)) {
@@ -69,6 +70,9 @@ fn runs_sheet(ws: &mut Worksheet, runs: &[RunRecord]) -> Result<(), XlsxError> {
         }
         for (col, k) in (first + defs.len() as u16..).zip(&keys) {
             auto(ws, row, col, r.annotations.get(*k).map_or("", String::as_str))?;
+        }
+        for (col, v) in (first + (defs.len() + keys.len()) as u16..).zip(context(r)) {
+            auto(ws, row, col, &v)?;
         }
     }
     ws.autofit();
@@ -120,11 +124,11 @@ fn quality_sheet(ws: &mut Worksheet, runs: &[RunRecord]) -> Result<(), XlsxError
 
 fn definitions_sheet(ws: &mut Worksheet) -> Result<(), XlsxError> {
     ws.set_name("Definitions")?;
-    header(ws, &["metric", "name", "unit"].map(String::from))?;
-    for (row, d) in (1..).zip(m::ALL.iter().chain(m::LEGACY)) {
-        text(ws, row, 0, d.id)?;
-        text(ws, row, 1, d.label)?;
-        text(ws, row, 2, d.unit.as_str())?;
+    header(ws, &["metric", "name", "unit", "meaning"].map(String::from))?;
+    for (row, d) in (1..).zip(m::known()) {
+        for (col, cell) in (0..).zip([d.id, d.label, d.unit.as_str(), d.help]) {
+            text(ws, row, col, cell)?;
+        }
     }
     ws.autofit();
     Ok(())

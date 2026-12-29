@@ -1,7 +1,7 @@
 use super::{Check, State, check};
 use crate::host::Host;
 use crate::platform::online_cpus;
-use crate::platform::windows::{cycles_are_time, job::Job, machine_times};
+use crate::platform::windows::{cycles_are_time, fast_startup, job::Job, machine_times};
 use std::time::Duration;
 
 pub fn accounting() -> Vec<Check> {
@@ -25,6 +25,14 @@ pub fn frequency(host: &Host) -> Check {
         None => "the power plan cannot be read".into(),
     };
     check("CPU frequency", State::Limited, finding, Some("connect the charger and choose a high performance plan"))
+}
+
+/// Why a shutdown can leave caches behind, and what to do about it.
+pub fn reboot_is_incomplete() -> Option<(&'static str, &'static str)> {
+    fast_startup().then_some((
+        "Fast Startup is on, so 'Shut down' does not really restart Windows",
+        "choose 'Restart' between experiments, not 'Shut down'",
+    ))
 }
 
 pub fn load() -> Check {

@@ -1,5 +1,6 @@
 use super::{Failure, Output};
-use crate::host;
+use crate::boot;
+use crate::host::{self, Host};
 use crate::platform::Timer;
 use crate::ui::report::{fit, paint, wrap};
 use crate::ui::{theme, units};
@@ -33,6 +34,7 @@ pub fn doctor(output: &Output) -> Result<u8, Failure> {
     checks.push(timer());
     checks.push(system::load());
     checks.push(system::frequency(&host));
+    checks.push(last_boot(&host));
     if host.virtual_machine {
         let text = "virtual machine: timers are less precise and other guests add noise";
         checks.push(check("Hardware", State::Limited, text, Some("use a physical machine for final numbers")));
@@ -70,6 +72,28 @@ pub fn doctor(output: &Output) -> Result<u8, Failure> {
         output,
     );
     Ok(0)
+}
+
+/// Caches from earlier runs are gone only after a real reboot.
+fn last_boot(host: &Host) -> Check {
+    let boot = boot::detect();
+    if boot.id.is_none() {
+        let text = format!("{}, so highwater cannot tell whether the machine was rebooted between runs", boot.source);
+        return check("Last boot", State::Missing, text, None);
+    }
+    let since = match boot.uptime_ns.map(|t| t / 60_000_000_000) {
+        None => "at an unknown time".into(),
+        Some(minutes) if minutes < 120 => format!("{minutes} minutes ago"),
+        Some(minutes) => format!("{} hours ago", minutes / 60),
+    };
+    let (text, remedy) = if let Some((why, remedy)) = system::reboot_is_incomplete() {
+        (why, Some(remedy))
+    } else if host.virtual_machine {
+        ("rebooting a virtual machine does not empty the caches of its host", Some("reboot the host as well"))
+    } else {
+        return check("Last boot", State::Good, since, None);
+    };
+    check("Last boot", State::Limited, format!("{since}; {text}"), remedy)
 }
 
 /// Half a second at the shortest supported interval.

@@ -28,6 +28,11 @@ pub fn monotonic_ns() -> u64 {
     clock_ns(libc::CLOCK_UPTIME_RAW)
 }
 
+/// Time since the boot. This clock also counts while the machine sleeps.
+pub fn uptime_ns() -> u64 {
+    clock_ns(libc::CLOCK_MONOTONIC_RAW)
+}
+
 pub fn process_cpu_ns() -> u64 {
     clock_ns(libc::CLOCK_PROCESS_CPUTIME_ID)
 }

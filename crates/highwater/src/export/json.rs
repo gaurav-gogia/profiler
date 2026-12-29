@@ -2,7 +2,8 @@
 use crate::host::Host;
 use crate::metrics::Metric;
 use crate::platform::{Exit, Sample};
-use crate::record::RunRecord;
+use crate::record::{Mark, RunRecord};
+use crate::sizes::PathSizes;
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 use std::collections::BTreeMap;
@@ -31,11 +32,32 @@ struct Run<'a> {
     partial: bool,
     tool_version: &'a str,
     host: &'a Host,
+    marks: &'a [Mark],
+    /// Which of the identical runs in the store this one is, starting at 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    config_repeat: Option<i64>,
+    /// Absent if it was not recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    boot: Option<JsonBoot<'a>>,
+    /// Absent if no path was declared.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sizes: Option<&'a [PathSizes]>,
     #[serde(serialize_with = "by_id")]
     metrics: &'a [Metric],
     warnings: &'a [String],
     #[serde(skip_serializing_if = "Option::is_none")]
     samples: Option<Vec<JsonSample>>,
+}
+
+#[derive(Serialize)]
+struct JsonBoot<'a> {
+    id: Option<&'a str>,
+    /// Where the id comes from, or why it is null.
+    source: &'a str,
+    uptime_ns: Option<u64>,
+    /// `Position::boot_run` and `Position::boot_repeat`.
+    run: Option<i64>,
+    repeat: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -105,6 +127,16 @@ fn view(r: &RunRecord, with_samples: bool) -> Run<'_> {
         partial: r.partial,
         tool_version: &r.tool_version,
         host: &r.host,
+        marks: &r.marks,
+        config_repeat: r.position.map(|p| p.config_repeat),
+        boot: r.boot.as_ref().map(|b| JsonBoot {
+            id: b.id.as_deref(),
+            source: &b.source,
+            uptime_ns: b.uptime_ns,
+            run: r.position.and_then(|p| p.boot_run),
+            repeat: r.position.and_then(|p| p.boot_repeat),
+        }),
+        sizes: (!r.sizes.is_empty()).then_some(&r.sizes),
         metrics: &r.metrics,
         warnings: &r.warnings,
         samples: with_samples.then(|| r.samples.iter().map(sample).collect()),

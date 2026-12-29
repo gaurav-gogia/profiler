@@ -1,16 +1,18 @@
-use super::{Failure, INTERNAL, NOT_FOUND, Output, TIMEOUT, USAGE};
-use crate::engine::{self, RunConfig, RunOutcome};
+use super::measure::{Job, lossy};
+use super::{Failure, INTERNAL, NOT_FOUND, Output, USAGE};
+use crate::boot;
+use crate::engine::RunConfig;
 use crate::export::{self, json};
 use crate::host;
-use crate::platform::{BackendChoice, Exit, LaunchSpec, OrphanPolicy};
+use crate::platform::{BackendChoice, OrphanPolicy};
 use crate::record::RunRecord;
+use crate::sizes::{self, Argument};
 use crate::store::Store;
-use crate::ui::live::View;
 use crate::ui::report::Report;
 use crate::ui::units::parse_duration;
 use crate::ui::{overview, theme};
+use clap::builder::{OsStringValueParser, TypedValueParser};
 use std::ffi::OsString;
-use std::fs::{File, OpenOptions};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -23,6 +25,11 @@ Examples:
   highwater run --interval 5ms --label baseline -- make -j8
   highwater run --runs 10 --warmup 2 --stdout null -- ./program
   highwater run --stdout null --json result.json -- ./program
+  highwater run --input data.bin --output data.zst -- zstd -f {input} -o {output}
+
+Placeholders:
+  In the arguments of the program, {NAME} stands for the path declared with --input or
+  --output. {{NAME}} gives the text {NAME}. All other braces stay as they are.
 
 Exit codes:
   The exit code of the program, or 128+N if signal N killed it.
@@ -41,6 +48,13 @@ pub struct RunArgs {
     /// Shell command to run before every run, not measured
     #[arg(long, value_name = "COMMAND")]
     prepare: Option<String>,
+    /// File or directory that the program reads. Its size is stored with the run (repeatable)
+    #[arg(long, value_name = "[NAME=]PATH", value_parser = OsStringValueParser::new().try_map(sizes::argument))]
+    input: Vec<Argument>,
+    /// File or directory that the program writes. Its size is measured before and after the run
+    /// (repeatable)
+    #[arg(long, value_name = "[NAME=]PATH", value_parser = OsStringValueParser::new().try_map(sizes::argument))]
+    output: Vec<Argument>,
     /// Keep going when a run fails, and exit with 0
     #[arg(long)]
     ignore_failure: bool,
@@ -51,7 +65,7 @@ pub struct RunArgs {
     #[arg(long, value_name = "TAG")]
     tag: Vec<String>,
     /// Note stored with this run (repeatable)
-    #[arg(long, value_name = "KEY=VALUE", value_parser = super::data::note)]
+    #[arg(long, value_name = "KEY=VALUE", value_parser = super::marks::note)]
     note: Vec<(String, String)>,
     /// Working directory of the program
     #[arg(long, value_name = "DIR")]
@@ -95,6 +109,10 @@ pub struct RunArgs {
     /// Do not store the result
     #[arg(long)]
     no_store: bool,
+    /// Refuse to start if the same command already ran since the machine was booted. With
+    /// --input, if any command already ran on the same input
+    #[arg(long, conflicts_with = "no_store")]
+    require_fresh_boot: bool,
     /// The program and its arguments, after '--'
     #[arg(last = true, required = true, value_name = "PROGRAM")]
     command: Vec<OsString>,
@@ -133,30 +151,6 @@ fn key_value(s: &str) -> Result<(OsString, OsString), String> {
     }
 }
 
-fn stdio(path: &Path, input: bool, first: bool) -> Result<Stdio, Failure> {
-    if path == Path::new("inherit") {
-        return Ok(Stdio::inherit());
-    }
-    if path == Path::new("null") {
-        return Ok(Stdio::null());
-    }
-    let file = match (input, first) {
-        (true, _) => File::open(path),
-        (false, true) => File::create(path),
-        // Repetitions add to the output of the first run.
-        (false, false) => OpenOptions::new().append(true).open(path),
-    };
-    file.map(Into::into).map_err(|e| Failure {
-        message: format!("cannot open '{}': {e}", path.display()),
-        hint: Some("use inherit, null or a file path".into()),
-        code: INTERNAL,
-    })
-}
-
-fn lossy(s: &OsString) -> String {
-    s.to_string_lossy().into_owned()
-}
-
 #[cfg(unix)]
 fn shell(command: &str) -> Command {
     let mut c = Command::new("sh");
@@ -184,6 +178,61 @@ fn prepare(command: &str) -> Result<(), Failure> {
     if status.success() { Ok(()) } else { Err(failure(format!("the prepare command failed: {status}"))) }
 }
 
+fn job(args: &RunArgs, interval_ns: u64, output: &Output) -> Result<Job, Failure> {
+    let (program, rest) = args.command.split_first().ok_or_else(|| Failure {
+        message: "no program given".into(),
+        hint: None,
+        code: NOT_FOUND,
+    })?;
+    let paths = sizes::declare(&args.input, &args.output, args.cwd.as_deref()).map_err(|message| Failure {
+        message,
+        hint: None,
+        code: USAGE,
+    })?;
+    Ok(Job {
+        program: program.clone(),
+        args: rest.iter().map(|a| sizes::expand(a, &paths)).collect(),
+        cwd: args.cwd.clone(),
+        env: args.env.clone(),
+        env_clear: args.env_clear,
+        stdin: args.stdin.clone(),
+        stdout: args.stdout.clone(),
+        stderr: args.stderr.clone(),
+        backend: args.backend,
+        config: RunConfig {
+            interval_ns,
+            timeout_ns: args.timeout,
+            kill_after_ns: args.kill_after,
+            orphans: args.orphans,
+        },
+        paths,
+        keep_samples: !args.no_samples,
+        live: wants_live(args, output).then_some(output.glyphs),
+    })
+}
+
+/// Warns if files that the program reads may still be in memory from an earlier run.
+fn check_boot(args: &RunArgs, job: &Job, store: &Store) -> Result<Option<String>, Failure> {
+    let refuse = |message: String| Failure {
+        message,
+        hint: Some("reboot first, or leave out --require-fresh-boot".into()),
+        code: INTERNAL,
+    };
+    let boot = boot::detect();
+    let Some(id) = &boot.id else {
+        let unknown = format!("cannot tell whether the machine was rebooted: {}", boot.source);
+        return if args.require_fresh_boot { Err(refuse(unknown)) } else { Ok(None) };
+    };
+    let rest: Vec<String> = job.args.iter().map(|a| lossy(a)).collect();
+    let (program, key, dir) = (lossy(&job.program), job.input_key(), job.directory());
+    let Some(earlier) = store.previous_in_boot(id, key.as_deref(), &program, &rest, dir.as_deref())? else {
+        return Ok(None);
+    };
+    let what = if key.is_some() { "on the same input" } else { "of the same command" };
+    let warning = format!("not rebooted since run #{earlier} {what}; file caches may be warm");
+    if args.require_fresh_boot { Err(refuse(warning)) } else { Ok(Some(warning)) }
+}
+
 pub fn run(args: RunArgs, output: &Output) -> Result<i32, Failure> {
     let json_to_stdout = args.json.as_deref() == Some(Path::new("-"));
     if json_to_stdout && args.stdout == Path::new("inherit") {
@@ -194,11 +243,11 @@ pub fn run(args: RunArgs, output: &Output) -> Result<i32, Failure> {
         });
     }
     // Before the first run, so a bad store does not waste a measurement.
-    let mut store = if args.no_store { None } else { Some(Store::create_or_open(&output.store)?) };
+    let mut store = if args.no_store { None } else { Some(output.create_or_open_store()?) };
     let interval_ns = match (args.interval, &store) {
         (Interval::Fixed(ns), _) => ns,
         (Interval::Auto, store) => {
-            let program = args.command.first().map(lossy).unwrap_or_default();
+            let program = args.command.first().map(|p| lossy(p)).unwrap_or_default();
             let known = store.as_ref().map(|s| s.calibrated_interval(&program)).transpose()?.flatten();
             if known.is_none() && !output.quiet {
                 crate::ui::term::status(format_args!(
@@ -210,6 +259,13 @@ pub fn run(args: RunArgs, output: &Output) -> Result<i32, Failure> {
             known.unwrap_or(DEFAULT_INTERVAL)
         }
     };
+    let job = job(&args, interval_ns, output)?;
+    // Once per series: its later runs are repeats on purpose. Before the prepare command, so
+    // that a refusal changes nothing.
+    let mut boot_warning = store.as_ref().map(|s| check_boot(&args, &job, s)).transpose()?.flatten();
+    if let Some(warning) = &boot_warning {
+        output.note(warning);
+    }
     let host = host::detect();
     let total = args.warmup + args.runs;
     let mut records: Vec<RunRecord> = Vec::new();
@@ -219,7 +275,11 @@ pub fn run(args: RunArgs, output: &Output) -> Result<i32, Failure> {
         if let Some(command) = &args.prepare {
             prepare(command)?;
         }
-        let (mut record, result) = once(&args, interval_ns, i == 0, output)?;
+        let (mut record, result) = job.run(i == 0)?;
+        record.label = args.label.clone();
+        record.tags = args.tag.clone();
+        record.annotations = args.note.iter().cloned().collect();
+        record.warnings.extend(boot_warning.take());
         record.warmup = warmup;
         record.host = host.clone();
         record.group = records.first().and_then(|r| r.group);
@@ -270,7 +330,7 @@ pub fn run(args: RunArgs, output: &Output) -> Result<i32, Failure> {
             |w, layout| match &measured[..] {
                 [] => Ok(()),
                 [one] => Report(one).write(w, layout),
-                many => overview::repetitions(w, many, layout.width, layout.glyphs, layout.verbose),
+                many => overview::repetitions(w, many, &[], layout),
             },
             output,
         );
@@ -287,65 +347,5 @@ fn wants_live(args: &RunArgs, output: &Output) -> bool {
         LiveMode::On => tty,
         LiveMode::Off => false,
         LiveMode::Auto => tty && !shares && !output.quiet,
-    }
-}
-
-/// Runs the program once and returns the result with the exit code it stands for.
-fn once(args: &RunArgs, interval_ns: u64, first: bool, output: &Output) -> Result<(RunRecord, i32), Failure> {
-    let (program, rest) = args.command.split_first().ok_or_else(|| Failure {
-        message: "no program given".into(),
-        hint: None,
-        code: NOT_FOUND,
-    })?;
-    let spec = LaunchSpec {
-        program: program.clone(),
-        args: rest.to_vec(),
-        cwd: args.cwd.clone(),
-        env: args.env.clone(),
-        env_clear: args.env_clear,
-        stdin: stdio(&args.stdin, true, first)?,
-        stdout: stdio(&args.stdout, false, first)?,
-        stderr: stdio(&args.stderr, false, first)?,
-        backend: args.backend,
-    };
-    let config =
-        RunConfig { interval_ns, timeout_ns: args.timeout, kill_after_ns: args.kill_after, orphans: args.orphans };
-    let live = wants_live(args, output).then(|| {
-        let command: Vec<_> = args.command.iter().map(lossy).collect();
-        View::start(command.join(" "), output.glyphs)
-    });
-    let result = engine::run(spec, &config, live.as_ref().map(View::source));
-    drop(live); // removes the view before anything else is printed
-    let outcome = result?;
-    let code = exit_code(&outcome);
-    let cwd = args.cwd.clone().or_else(|| std::env::current_dir().ok());
-    let record = RunRecord {
-        label: args.label.clone(),
-        tags: args.tag.clone(),
-        annotations: args.note.iter().cloned().collect(),
-        started_at: outcome.started_at.to_string(),
-        program: lossy(program),
-        args: rest.iter().map(lossy).collect(),
-        cwd: cwd.map(|d| d.display().to_string()),
-        env_names: args.env.iter().map(|(k, _)| lossy(k)).collect(),
-        backend: outcome.backend.into(),
-        interval_ns,
-        exit: Some(outcome.exit),
-        timed_out: outcome.timed_out,
-        partial: outcome.partial,
-        tool_version: env!("CARGO_PKG_VERSION").into(),
-        metrics: outcome.metrics,
-        warnings: outcome.warnings,
-        samples: if args.no_samples { Vec::new() } else { outcome.samples },
-        ..Default::default()
-    };
-    Ok((record, code))
-}
-
-fn exit_code(outcome: &RunOutcome) -> i32 {
-    match outcome.exit {
-        _ if outcome.timed_out => TIMEOUT.into(),
-        Exit::Code(c) => c,
-        Exit::Signal(s) => 128 + s,
     }
 }

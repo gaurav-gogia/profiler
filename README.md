@@ -11,7 +11,9 @@ A command line profiler for CPU time, memory, threads and IO on Linux and
 Windows. macOS support is [experimental](#platforms).
 
 [Install](#install) · [Quick start](#quick-start) ·
-[Compare two versions](#compare-two-versions) · [Accuracy](#accuracy) ·
+[Compare two versions](#compare-two-versions) ·
+[Input and output sizes](#measure-input-and-output-sizes) ·
+[Keep results clean](#keep-results-clean) · [Accuracy](#accuracy) ·
 [Documentation](#documentation)
 
 </div>
@@ -22,7 +24,7 @@ Windows. macOS support is [experimental](#platforms).
 $ highwater run -- gcc -O1 -c sqlite3.c
 
  highwater  gcc -O1 -c sqlite3.c
- run #1
+ run #1 · first of this command since boot
  ✔ exit 0 · backend cgroup · interval 10.00 ms (achieved 10.01 ms)
 
  Metric                          Value  Quality        Source
@@ -106,10 +108,12 @@ highwater run --json result.json -- ./program
 | `run`         | Run a program and measure its whole process tree          |
 | `show`        | Show stored runs with charts                              |
 | `compare`     | Compare two sets of stored runs                           |
-| `list`        | List stored runs, filtered by label, tag, date or program |
+| `list`        | List stored runs, or count them in groups                 |
 | `export`      | Write runs as JSON, CSV, Markdown or an Excel workbook    |
 | `import`      | Read a workbook written by the older `profiler.py`        |
-| `annotate`    | Add notes to a stored run                                 |
+| `annotate`    | Add notes to stored runs                                  |
+| `mark`        | Mark runs as faulty or stale                              |
+| `tag`         | Add tags to stored runs or remove them                    |
 | `calibrate`   | Find a sampling interval for a program on this machine    |
 | `doctor`      | Check what this machine can measure                       |
 | `completions` | Print a completion script for a shell                     |
@@ -144,6 +148,76 @@ $ highwater compare one-thread four-threads --metric time.wall --metric cpu.tota
 Four threads finish in a third of the time and need four times the memory.
 Whether they also cost more CPU time cannot be said from these runs.
 
+## Measure input and output sizes
+
+Name the files or folders that a program reads and writes, and their sizes are
+stored with the run:
+
+```sh
+highwater run --input sqlite3.c --output sqlite3.c.zst -- zstd -f {input} -o {output}
+
+# Give a path a name if there are several, or to keep the command readable.
+highwater run --input evidence.dd --output db=./db --prepare "rm -rf ./db" \
+    -- dues store {input} --dbpath {db} --compress-level best
+```
+
+The report then has a line for every path, and metrics such as output growth per
+input, input per second and CPU time per GiB of input. `compare` and `export`
+know them too:
+
+```console
+ Sizes           Path             Before      After      Change  Files
+ input evidence  evidence.txt  33.30 KiB  33.30 KiB           -      1
+ output db       db                  0 B  33.30 KiB  +33.30 KiB      1
+```
+
+`{NAME}` in the arguments stands for the declared path, so you type it only once.
+Nothing is ever deleted for you: use `--prepare` to start from an empty output.
+[Metrics](docs/metrics.md#sizes-of-inputs-and-outputs) explains how sparse files,
+links and unreadable folders are counted.
+
+## Keep results clean
+
+**Reboot between experiments.** The first run of a program reads its files from
+the disk. Later runs often find them in memory and are faster. `highwater`
+records which boot each run belongs to, and warns if the same command already ran
+since the last reboot:
+
+```console
+$ highwater run -- ./program data.bin
+ note: not rebooted since run #41 of the same command; file caches may be warm
+```
+
+With `--require-fresh-boot` it refuses to start instead. Declare the inputs with
+`--input`, and it also warns if a different command read the same data, for
+example the same program with another option. A reboot does not reset everything,
+for example the state of an SSD. On Windows choose "Restart": with Fast Startup,
+"Shut down" does not really restart the system.
+
+**Mark what you should not trust.** Marked runs stay in the store, but `show` and
+`compare` leave them out and say how many:
+
+```sh
+highwater mark faulty 41 --reason "backup was running"
+highwater mark stale --program dues --until 2026-12-01 --dry-run    # look first
+highwater mark clear 41
+```
+
+**See what you have.** This counts identical runs, which have the same program,
+arguments and directory:
+
+```console
+$ highwater list --by command
+ Runs  Used  Faulty  Stale  Boots  First  Wall, median  95 % interval         Command
+ 6     4     1       0      1      1      36.55 ms      36.32 ms to 37.11 ms  program --size 30
+ 1     1     0       0      1      1      46.72 ms      -                     program --size 40
+
+ First: runs that were the first of their command, or on their declared input, since the machine was booted
+```
+
+The same filters work for `list`, `show`, `compare`, `export`, `mark`, `tag` and
+`annotate`, for example `--program`, `--since`, `--exit failed` or `--boot first`.
+
 ## Reading the report
 
 | Label           | Meaning                                                    |
@@ -169,6 +243,7 @@ defines every value.
 | Live view           | Shown when the program does not write to the terminal, for example with `--stdout null --stderr null`                                                        |
 | Exit code           | That of your program, or 128+N if signal N killed it. 124 timeout, 125 `highwater` failed, 126 not executable, 127 not found                                 |
 | Processes left over | Killed when the program exits. Change this with `--orphans wait` or `--orphans leave`                                                                        |
+| Upgrades            | The first command of a new version upgrades an older store and keeps the original, for example as `highwater.db.v1.bak`                                      |
 | Permissions         | Never asks for administrator rights and never clears caches. Use `--prepare` to run your own command before each run                                         |
 | Privacy             | Nothing is sent anywhere. Program arguments are stored. For `--env`, the names are stored but not the values                                                 |
 
@@ -217,6 +292,8 @@ open questions.
   gaps
 - [Methodology](docs/methodology.md): how accuracy was tested, and how to choose
   an interval
+- [SQL](docs/sql.md): how to read the store from Python, R or `sqlite3`
+- [Changelog](CHANGELOG.md): what changed in each version
 - [Moving from profiler.py](docs/migration-from-python.md): what changed since
   the Python script that `highwater` replaced, and how to import old workbooks
 
