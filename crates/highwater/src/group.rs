@@ -1,5 +1,6 @@
 //! Splits runs into groups by what is known about them.
 use crate::record::RunRecord;
+use crate::report::redact::file_name;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::str::FromStr;
@@ -91,7 +92,7 @@ pub struct Group<'a> {
     pub runs: Vec<&'a RunRecord>,
 }
 
-pub fn group<'a>(runs: &'a [RunRecord], keys: &[Key]) -> Vec<Group<'a>> {
+pub fn group<'a>(runs: impl IntoIterator<Item = &'a RunRecord>, keys: &[Key]) -> Vec<Group<'a>> {
     let mut groups: BTreeMap<Vec<Value>, Vec<&RunRecord>> = BTreeMap::new();
     for run in runs {
         groups.entry(keys.iter().map(|k| k.value(run)).collect()).or_default().push(run);
@@ -117,9 +118,34 @@ pub fn names(groups: &[Group]) -> Vec<Vec<String>> {
     groups.iter().zip(&short).map(name).collect()
 }
 
+/// Like `names`, but without arguments and folders. Commands are numbered instead.
+pub fn redacted_names(groups: &[Group], keys: &[Key]) -> Vec<Vec<String>> {
+    let mut commands: Vec<&Value> = groups.iter().flat_map(|g| &g.values).collect();
+    commands.retain(|v| matches!(v, Value::Command { .. }));
+    commands.sort();
+    commands.dedup();
+    let name = |(key, value): (&Key, &Value)| match value {
+        Value::Command { program, .. } => {
+            let number = commands.partition_point(|c| *c < value) + 1;
+            format!("{} (configuration {number})", file_name(program))
+        }
+        Value::Text(path) if *key == Key::Program => file_name(path).into(),
+        other => other.to_string(),
+    };
+    groups.iter().map(|g| keys.iter().zip(&g.values).map(name).collect()).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redacted_groups_stay_apart_without_their_arguments() {
+        let runs = [run(Some("a"), &["--key=x"], "/x"), run(Some("a"), &["--key=y"], "/x"), run(None, &["z"], "/x")];
+        let keys = [Key::Label, Key::Command];
+        let names = redacted_names(&group(&runs, &keys), &keys);
+        assert_eq!(names, [["-", "p (configuration 3)"], ["a", "p (configuration 1)"], ["a", "p (configuration 2)"]]);
+    }
 
     fn run(label: Option<&str>, args: &[&str], cwd: &str) -> RunRecord {
         RunRecord {

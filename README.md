@@ -11,8 +11,9 @@ A command line profiler for CPU time, memory, threads and IO on Linux and
 Windows. macOS support is [experimental](#platforms).
 
 [Install](#install) · [Quick start](#quick-start) ·
-[Compare two versions](#compare-two-versions) ·
+[Compare variants](#compare-variants) ·
 [Input and output sizes](#measure-input-and-output-sizes) ·
+[Share the results](#share-the-results) ·
 [Keep results clean](#keep-results-clean) · [Accuracy](#accuracy) ·
 [Documentation](#documentation)
 
@@ -107,7 +108,7 @@ highwater run --json result.json -- ./program
 | ------------- | --------------------------------------------------------- |
 | `run`         | Run a program and measure its whole process tree          |
 | `show`        | Show stored runs with charts                              |
-| `compare`     | Compare two sets of stored runs                           |
+| `compare`     | Compare sets of stored runs with a baseline               |
 | `list`        | List stored runs, or count them in groups                 |
 | `export`      | Write runs as JSON, CSV, Markdown or an Excel workbook    |
 | `import`      | Read a workbook written by the older `profiler.py`        |
@@ -120,33 +121,53 @@ highwater run --json result.json -- ./program
 
 `highwater <COMMAND> --help` lists every option.
 
-## Compare two versions
+## Compare variants
 
 Give each variant a label and repeat it. A meaningful comparison needs at least
-5 runs on each side.
+5 runs of each.
 
 ```sh
-highwater run -n 8 --warmup 1 --label one-thread   --stdout null -- xz -c -T1 --block-size=1MiB sqlite3.c
-highwater run -n 8 --warmup 1 --label four-threads --stdout null -- xz -c -T4 --block-size=1MiB sqlite3.c
+for level in 6 3 1; do
+    highwater run -n 8 --warmup 1 --label "level-$level" \
+        --input sqlite3.c --output sqlite3.c.xz --prepare "rm -f sqlite3.c.xz" \
+        -- xz -k -f "-$level" sqlite3.c
+done
 ```
 
+The first label is the baseline for all others:
+
 ```console
-$ highwater compare one-thread four-threads --metric time.wall --metric cpu.total \
-    --metric mem.cgroup_peak --metric tasks.peak
+$ highwater compare level-6 level-3 level-1 --metric time.wall --metric size.output_growth
 
- highwater  one-thread (8 runs) compared with four-threads (8 runs)
+ highwater  level-6 (8 runs) is the baseline for level-3 (8 runs), level-1 (8 runs)
 
- Metric                one-thread  four-threads    Change         95 % interval       Verdict
- Wall time                3.328 s       1.105 s   -66.8 %    -70.9 % to -62.5 %         lower
- CPU time                 3.401 s       3.622 s    +6.5 %     -4.9 % to +18.6 %  inconclusive
- Memory peak, charged   26.24 MiB    108.88 MiB  +314.9 %  +314.4 % to +318.8 %        higher
- Threads peak                   1             5  +400.0 %  +400.0 % to +400.0 %        higher
+ Wall time     Median   Change     95 % interval  Delta  p (Holm)   Verdict
+ level-6      6.198 s        -                 -      -         -  baseline
+ level-3      3.315 s  -46.5 %  -50.8 to -41.6 %  -1.00   < 0.001     lower
+ level-1    798.06 ms  -87.1 %  -88.1 to -86.4 %  -1.00   < 0.001     lower
 
+ Output growth    Median   Change     95 % interval  Delta  p (Holm)   Verdict
+ level-6        1.71 MiB        -                 -      -         -  baseline
+ level-3        2.04 MiB  +19.7 %  +19.7 to +19.7 %  +1.00   < 0.001    higher
+ level-1        2.22 MiB  +29.9 %  +29.9 to +29.9 %  +1.00   < 0.001    higher
+
+ ⚠ level-6: unusual wall time, kept in the statistics: #2
+ 4 tests, corrected together (Holm); the intervals are per test and not corrected
  a verdict needs a change of at least 1 % that both the interval and a rank test support
 ```
 
-Four threads finish in a third of the time and need four times the memory.
-Whether they also cost more CPU time cannot be said from these runs.
+Level 1 needs an eighth of the time and writes a file that is 30 % larger.
+
+- **Delta** is an effect size without a unit (Cliff's delta). At -1 every run is
+  below every run of the baseline, and at 0 neither side tends to be higher.
+- **p** is corrected for the number of comparisons, because many comparisons find
+  a difference by chance. Name the metrics that matter with `--metric`: fewer
+  tests need less evidence.
+- **Verdict** is `inconclusive` if the runs do not decide. That does not mean
+  that the variants are equal.
+
+`compare --by label --baseline level-6` does the same for all stored labels.
+[Methodology](docs/methodology.md#statistics) has the methods and their limits.
 
 ## Measure input and output sizes
 
@@ -172,9 +193,42 @@ know them too:
 ```
 
 `{NAME}` in the arguments stands for the declared path, so you type it only once.
-Nothing is ever deleted for you: use `--prepare` to start from an empty output.
+Nothing is ever deleted for you. If the output of an earlier run is still there,
+only the difference counts as growth, so use `--prepare` to remove it first.
 [Metrics](docs/metrics.md#sizes-of-inputs-and-outputs) explains how sparse files,
 links and unreadable folders are counted.
+
+## Share the results
+
+One command writes a workbook with everything known about a program:
+
+```sh
+highwater export --program xz --by label --baseline level-6 --samples -f xlsx -o xz.xlsx
+```
+
+| Sheet                 | Content                                                                             |
+| --------------------- | ----------------------------------------------------------------------------------- |
+| `Summary`             | Every group and metric: median, interval, spread, change and verdict                |
+| `Charts`              | Medians with intervals, time against size, and with `--samples` CPU and memory over time |
+| `Runs`, `Quality`     | Every run, and the source of every value                                            |
+| `Sizes`, `Samples`    | Declared paths and time series, if there are any                                    |
+| `Checks`              | Warnings, and the runs that were left out with the reason                           |
+| `Definitions`         | What each metric means                                                              |
+| `Methods`             | How the numbers were made, as text for a paper                                      |
+
+The charts are normal Excel charts that you can edit. For R, pandas and scripts:
+
+```sh
+highwater export -f csv --table metrics -o metrics.csv        # one value per row; also samples, sizes, summary
+highwater export -f json --by label --baseline level-6 -o xz.json
+highwater export --print-schema                               # describes the JSON format
+```
+
+All formats show the same numbers, and the same runs always give the same file.
+
+Commands and paths can contain names and passwords. `--redact` hides arguments,
+folders, declared paths and names of environment variables. Labels, tags and
+notes stay, so read them before you share a file.
 
 ## Keep results clean
 

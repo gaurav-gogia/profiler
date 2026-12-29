@@ -5,8 +5,10 @@ use super::units;
 use crate::group::{self, Key};
 use crate::metrics::{self as m, Def};
 use crate::record::{MarkKind, RunRecord};
+use crate::report::{Check, Compared, Dataset, checks};
 use crate::stats::across::summarize;
-use crate::stats::compare::{Verdict, compare};
+use crate::stats::compare::{Comparison, Correction, Verdict, tests};
+use anstyle::Style;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 
@@ -42,9 +44,9 @@ pub fn repetitions(w: &mut impl Write, runs: &[RunRecord], extra: &[String], lay
     let command = runs.first().map(RunRecord::command).unwrap_or_default();
     writeln!(w, "\n {name}  {} runs of {}\n", runs.len(), fit(&command, width.saturating_sub(24).max(20)))?;
     let defs: Vec<&Def> = m::known().filter(|d| verbose || d.headline).collect();
-    let (mut rows, mut outliers) = (Vec::new(), Vec::new());
+    let mut rows = Vec::new();
     for d in defs {
-        let (ids, values): (Vec<_>, Vec<_>) = runs.iter().filter_map(|r| Some((r.id, r.value(d)?))).unzip();
+        let values: Vec<_> = runs.iter().filter_map(|r| r.value(d)).collect();
         let Some(s) = summarize(&values) else { continue };
         let show = |v| units::value(v, d.unit);
         let ci = s.ci.map_or("-".into(), |(a, b)| format!("{} to {}", show(a), show(b)));
@@ -52,47 +54,13 @@ pub fn repetitions(w: &mut impl Write, runs: &[RunRecord], extra: &[String], lay
         let missing = runs.len() - s.n;
         let label = if missing > 0 { format!("{} ({missing} n/a)", d.label) } else { d.label.into() };
         rows.push(vec![label, show(s.median), ci, spread, show(s.min), show(s.max)]);
-        // Outliers in wall time point at disturbed runs. Listing them for every metric is noise.
-        if d == m::TIME_WALL {
-            outliers = s.outliers.iter().map(|&i| ids[i].map_or(format!("{}", i + 1), |n| format!("#{n}"))).collect();
-        }
     }
     aligned(w, &["Metric", "Median", "95 % interval", "SD", "Min", "Max"], &rows, 1, width)?;
     writeln!(w)?;
-    let mut cautions = Vec::new();
-    if !outliers.is_empty() {
-        cautions.push(format!("unusual wall time, kept in the statistics: {}", outliers.join(", ")));
-    }
-    if runs.len() < 5 {
-        cautions.push("fewer than 5 runs: the intervals are not reliable".into());
-    }
-    cautions.extend(doubts(runs.iter()));
+    // Oddities in wall time point at disturbed runs. Listing them for every metric is noise.
+    let mut cautions = checks::of_group(&runs.iter().collect::<Vec<_>>(), &[m::TIME_WALL]);
     cautions.extend_from_slice(extra);
     notes(w, &cautions, layout)
-}
-
-/// Properties of a set of runs that make its statistics harder to trust.
-fn doubts<'a>(runs: impl Iterator<Item = &'a RunRecord> + Clone) -> Vec<String> {
-    let count = |f: &dyn Fn(&RunRecord) -> bool| runs.clone().filter(|r| f(r)).count();
-    let mut out = Vec::new();
-    let (first, repeat) =
-        (count(&|r| r.repeats_in_boot() == Some(false)), count(&|r| r.repeats_in_boot() == Some(true)));
-    if first > 0 && repeat > 0 {
-        out.push(format!(
-            "first runs since a boot ({first}) are mixed with repeats ({repeat}); file caches may differ, see --boot"
-        ));
-    }
-    for (n, what) in [
-        (count(&|r| r.has_mark(MarkKind::Faulty)), "runs used here although marked faulty"),
-        (count(&|r| r.has_mark(MarkKind::Stale)), "runs used here although marked stale"),
-        (count(&|r| r.warmup), "warmup runs used here"),
-        (count(&|r| r.partial || r.timed_out), "runs that were interrupted or timed out"),
-    ] {
-        if n > 0 {
-            out.push(format!("{what}: {n}"));
-        }
-    }
-    out
 }
 
 pub fn notes(w: &mut impl Write, notes: &[String], layout: Layout) -> io::Result<()> {
@@ -197,71 +165,236 @@ pub fn list(w: &mut impl Write, runs: &[RunRecord], width: usize) -> io::Result<
     )
 }
 
-/// Compares two sets of runs metric by metric.
-pub fn comparison(
+/// The cells after the medians: change, interval, effect size, p-value and verdict.
+fn change_cells(c: &Comparison) -> [String; 5] {
+    let e = &c.evidence;
+    [
+        e.change.map_or("-".into(), |v| format!("{v:+.1} %")),
+        e.ci.map_or("-".into(), |(lo, hi)| format!("{lo:+.1} to {hi:+.1} %")),
+        format!("{:+.2}", e.delta.value),
+        if c.p_corrected < 0.001 { "< 0.001".into() } else { format!("{:.3}", c.p_corrected) },
+        c.verdict.as_str().into(),
+    ]
+}
+
+/// Draws rows with a style each. Leaves out the columns `spare`, one after the other, until the
+/// table fits.
+fn styled(
     w: &mut impl Write,
-    (name_a, a): (&str, &[RunRecord]),
-    (name_b, b): (&str, &[RunRecord]),
-    defs: &[&'static Def],
-    min_effect: f64,
-    extra: &[String],
-    layout: Layout,
+    mut header: Vec<&str>,
+    mut rows: Vec<Vec<String>>,
+    styles: &[Style],
+    spare: &[&str],
+    width: usize,
 ) -> io::Result<()> {
-    let width = layout.width;
-    let title = paint(theme::TITLE, "highwater");
-    writeln!(w, "\n {title}  {name_a} ({} runs) compared with {name_b} ({} runs)\n", a.len(), b.len())?;
-    let mut rows = Vec::new();
-    let mut styles = Vec::new();
-    for d in defs {
-        let values = |runs: &[RunRecord]| runs.iter().filter_map(|r| r.value(d)).collect::<Vec<_>>();
-        let Some(c) = compare(&values(a), &values(b), min_effect) else { continue };
-        let percent = |v: f64| format!("{v:+.1} %");
-        rows.push(vec![
-            d.label.to_string(),
-            units::value(c.median_a, d.unit),
-            units::value(c.median_b, d.unit),
-            c.change.map_or("-".into(), percent),
-            c.ci.map_or("-".into(), |(lo, hi)| format!("{} to {}", percent(lo), percent(hi))),
-            c.verdict.as_str().to_string(),
-        ]);
-        // Neither direction is good in itself, so both use the same style.
-        styles.push(if matches!(c.verdict, Verdict::Lower | Verdict::Higher) { theme::TITLE } else { theme::DIM });
-    }
-    if rows.is_empty() {
-        return writeln!(w, " the two sets have no metric in common\n");
+    let natural = |header: &[&str], rows: &[Vec<String>]| -> usize {
+        let cells = |i: usize| rows.iter().map(move |r| r[i].chars().count());
+        let column = |(i, h): (usize, &&str)| cells(i).fold(h.chars().count(), usize::max) + 2;
+        // No gap after the last column, but a space before the first.
+        header.iter().enumerate().map(column).sum::<usize>() - 1
+    };
+    for name in spare {
+        if natural(&header, &rows) <= width {
+            break;
+        }
+        if let Some(i) = header.iter().position(|h| h == name) {
+            header.remove(i);
+            rows.iter_mut().for_each(|r| drop(r.remove(i)));
+        }
     }
     let mut table = Vec::new();
-    aligned(&mut table, &["Metric", name_a, name_b, "Change", "95 % interval", "Verdict"], &rows, 1, width)?;
+    aligned(&mut table, &header, &rows, 1, width)?;
     for (i, line) in String::from_utf8_lossy(&table).lines().enumerate() {
         match i.checked_sub(1).map(|i| styles[i]) {
             Some(style) => writeln!(w, "{}", paint(style, line))?,
             None => writeln!(w, "{line}")?,
         }
     }
-    writeln!(w)?;
+    writeln!(w)
+}
 
-    let mut cautions = Vec::new();
-    if a.len().min(b.len()) < 5 {
-        cautions.push("fewer than 5 runs on one side: most verdicts will be inconclusive".to_string());
-    }
-    let differs = |f: fn(&RunRecord) -> String| {
-        let all: BTreeSet<_> = a.iter().chain(b).map(f).collect();
-        all.len() > 1
+/// Neither direction is good in itself, so both use the same style.
+fn verdict_style(verdict: Verdict) -> Style {
+    if matches!(verdict, Verdict::Lower | Verdict::Higher) { theme::TITLE } else { theme::DIM }
+}
+
+/// The candidates against the baseline, metric by metric.
+pub fn comparison(w: &mut impl Write, d: &Dataset, extra: &[String], layout: Layout) -> io::Result<()> {
+    const NAME: usize = 24;
+    /// Longer names do not fit above a column of medians.
+    const HEADING: usize = 10;
+    const DELTA: &str = "Delta";
+    const INTERVAL: &str = "95 % interval";
+    let width = layout.width;
+    let Some(baseline) = d.baseline else { return Ok(()) };
+    let p = if d.correction == Correction::Holm { "p (Holm)" } else { "p" };
+    // The verdict takes the interval into account, so it is the last thing to go.
+    let spare = [DELTA, p, INTERVAL];
+    let names: Vec<String> = d.short_names().iter().map(|n| fit(n, NAME)).collect();
+    let title = |i: usize| format!("{} ({} runs)", names[i], d.groups[i].runs.len());
+    let candidates: Vec<usize> = (0..d.groups.len()).filter(|i| *i != baseline).collect();
+    let head = match candidates[..] {
+        [one] => format!("{} compared with {}", title(baseline), title(one)),
+        _ => {
+            let list = candidates.iter().map(|&i| title(i)).collect::<Vec<_>>().join(", ");
+            format!("{} is the baseline for {list}", title(baseline))
+        }
     };
-    for (what, f) in [
-        ("backends", (|r| r.backend.clone()) as fn(&RunRecord) -> String),
-        ("sampling intervals", |r| r.interval_ns.to_string()),
-        ("machines or kernels", |r| format!("{:?}", r.host)),
-        ("versions of highwater", |r| r.tool_version.clone()),
-    ] {
-        if differs(f) {
-            cautions.push(format!("the runs used different {what}, which can explain a difference"));
+    let lead = "highwater  ".len();
+    for (i, line) in wrap(&head, width.saturating_sub(lead + 2)).iter().enumerate() {
+        let name = if i == 0 { paint(theme::TITLE, "highwater") + "  " } else { " ".repeat(lead) };
+        writeln!(w, "{} {name}{line}", if i == 0 { "\n" } else { "" })?;
+    }
+    writeln!(w)?;
+    if d.comparisons.is_empty() {
+        return writeln!(w, " the groups have no metric in common\n");
+    }
+
+    if let [candidate] = candidates[..] {
+        let row = |c: &Compared| {
+            let (e, unit) = (&c.result.evidence, c.def.unit);
+            let mut row = vec![c.def.label.to_string(), units::value(e.median_a, unit), units::value(e.median_b, unit)];
+            row.extend(change_cells(&c.result));
+            row
+        };
+        let (mut a, mut b) = (names[baseline].as_str(), names[candidate].as_str());
+        if a.chars().count().max(b.chars().count()) > HEADING {
+            (a, b) = ("Baseline", "Candidate");
+        }
+        let header = vec!["Metric", a, b, "Change", INTERVAL, DELTA, p, "Verdict"];
+        let styles: Vec<_> = d.comparisons.iter().map(|c| verdict_style(c.result.verdict)).collect();
+        styled(w, header, d.comparisons.iter().map(row).collect(), &styles, &spare, width)?;
+    } else {
+        for same_metric in d.comparisons.chunk_by(|a, b| a.def == b.def) {
+            let def = same_metric[0].def;
+            let mut first =
+                vec![names[baseline].clone(), units::value(same_metric[0].result.evidence.median_a, def.unit)];
+            first.extend(["-", "-", "-", "-", "baseline"].map(String::from));
+            let mut rows = vec![first];
+            let mut styles = vec![theme::DIM];
+            for c in same_metric {
+                let mut row = vec![names[c.candidate].clone(), units::value(c.result.evidence.median_b, def.unit)];
+                row.extend(change_cells(&c.result));
+                rows.push(row);
+                styles.push(verdict_style(c.result.verdict));
+            }
+            let header = vec![def.label, "Median", "Change", INTERVAL, DELTA, p, "Verdict"];
+            styled(w, header, rows, &styles, &spare, width)?;
         }
     }
-    cautions.extend(doubts(a.iter().chain(b)));
+
+    let about = |c: &Check| c.group.map_or(c.text.clone(), |g| format!("{}: {}", names[g], c.text));
+    let mut cautions: Vec<String> = d.checks.iter().map(about).collect();
     cautions.extend_from_slice(extra);
     notes(w, &cautions, layout)?;
-    let rule =
-        format!("a verdict needs a change of at least {min_effect} % that both the interval and a rank test support");
-    writeln!(w, " {}\n", paint(theme::DIM, fit(&rule, width.saturating_sub(2))))
+    for text in explanations(d) {
+        for line in wrap(&text, width.saturating_sub(2)) {
+            writeln!(w, " {}", paint(theme::DIM, line))?;
+        }
+    }
+    writeln!(w)
+}
+
+/// How to read a comparison.
+fn explanations(d: &Dataset) -> Vec<String> {
+    let mut out = Vec::new();
+    // One value per metric is enough: the largest, so that nothing is promised too much.
+    let mut detectable: Vec<(&Def, f64)> = Vec::new();
+    for c in d.comparisons.iter().filter(|c| c.result.verdict == Verdict::Inconclusive) {
+        let Some(change) = c.result.evidence.detectable else { continue };
+        match detectable.last_mut().filter(|(def, _)| *def == c.def) {
+            Some(last) => last.1 = last.1.max(change),
+            None => detectable.push((c.def, change)),
+        }
+    }
+    if !detectable.is_empty() {
+        let list = detectable.iter().map(|(def, change)| format!("{} {change:.1} %", def.label_in_text()));
+        out.push(format!(
+            "inconclusive does not mean equal; these runs could show changes from about: {}",
+            list.collect::<Vec<_>>().join(", ")
+        ));
+    }
+    let evidence: Vec<_> = d.comparisons.iter().map(|c| c.result.evidence.clone()).collect();
+    let tests = tests(&evidence);
+    if tests > 1 {
+        out.push(match d.correction {
+            Correction::Holm => {
+                format!("{tests} tests, corrected together (Holm); the intervals are per test and not corrected")
+            }
+            Correction::None => {
+                format!("{tests} tests without a correction: about 1 in 20 finds a difference where none is")
+            }
+        });
+    }
+    out.push(format!(
+        "a verdict needs a change of at least {} % that both the interval and a rank test support",
+        d.min_effect
+    ));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::report::tests::{dataset, run, runs};
+    use crate::report::{Request, Set, Tested, build};
+    use crate::ui::theme::UNICODE;
+
+    fn draw(d: &Dataset, width: usize) -> String {
+        let mut out = Vec::new();
+        comparison(&mut out, d, &["a note".into()], Layout { width, glyphs: UNICODE, verbose: false }).unwrap();
+        String::from_utf8(anstream::adapter::strip_bytes(&out).flatten().copied().collect()).unwrap()
+    }
+
+    fn three() -> Vec<RunRecord> {
+        let more = (17..=24).map(|i| run(i, "same", 10.0 + (i * 5 % 8) as f64 * 0.01));
+        runs().into_iter().chain(more).collect()
+    }
+
+    fn compare_three(runs: &[RunRecord]) -> Dataset {
+        let set = |label: &str| Set {
+            names: vec![label.into()],
+            runs: runs.iter().filter(|r| r.label.as_deref() == Some(label)).collect(),
+        };
+        build(Request {
+            selection: String::new(),
+            headings: vec!["Label".into()],
+            sets: ["slow", "fast", "same"].map(set).into(),
+            baseline: Some(0),
+            tested: Tested::Named(vec![m::TIME_WALL]),
+            min_effect: 1.0,
+            correction: Correction::Holm,
+            excluded: vec![],
+        })
+    }
+
+    #[test]
+    fn verdicts_survive_every_width() {
+        let (two, three) = (runs(), three());
+        let mut long = dataset(&two);
+        long.groups[0].names = vec!["a rather long name of the old version".into()];
+        long.groups[1].names = vec!["another long name for the new version".into()];
+        for d in [dataset(&two), long, compare_three(&three)] {
+            for width in [70, 80, 100, 160] {
+                let text = draw(&d, width);
+                assert!(text.lines().all(|l| l.chars().count() <= width), "{width}\n{text}");
+                let verdicts = text.lines().filter(|l| l.ends_with(" lower") || l.ends_with(" inconclusive")).count();
+                assert_eq!(verdicts, 2, "{width}\n{text}");
+                assert!(text.contains("95 % interval") || width < 80, "{width}\n{text}");
+                assert!(text.contains("Delta") || width <= 80, "{width}\n{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn several_candidates_share_one_baseline() {
+        let text = draw(&compare_three(&three()), 160);
+        assert!(text.contains("slow (8 runs) is the baseline for fast (8 runs), same (8 runs)"), "{text}");
+        let line = |name: &str| text.lines().find(|l| l.trim_start().starts_with(name)).unwrap().to_string();
+        assert!(line("slow  ").ends_with("baseline"), "{text}");
+        assert!(line("fast  ").contains("-19.9 %") && line("fast  ").ends_with("lower"), "{text}");
+        assert!(line("same  ").ends_with("inconclusive"), "{text}");
+        assert!(text.contains("could show changes from about: wall time 1.0 %"), "{text}");
+        assert!(text.contains("2 tests, corrected together (Holm)") && text.contains("a note"), "{text}");
+    }
 }

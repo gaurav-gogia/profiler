@@ -1,8 +1,54 @@
 //! Shared by the integration tests. Binaries are found relative to the test executable, so
 //! tests also work when they were cross-compiled on another system.
+use calamine::{Data, Reader, Xlsx, open_workbook};
 use serde_json::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+
+/// A folder with its own store.
+pub struct Lab {
+    pub dir: tempfile::TempDir,
+}
+
+impl Lab {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Lab {
+        Lab { dir: tempfile::tempdir().unwrap() }
+    }
+
+    pub fn path(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+
+    pub fn try_call(&self, args: &[&str]) -> Output {
+        Command::new(binary("highwater")).current_dir(self.dir.path()).args(args).stdin(Stdio::null()).output().unwrap()
+    }
+
+    #[track_caller]
+    pub fn call(&self, args: &[&str]) -> String {
+        let out = self.try_call(args);
+        assert!(out.status.success(), "{args:?}: {}", error(&out));
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    pub fn run(&self, options: &[&str], workload: &[&str]) -> Output {
+        let program = binary("hw-workloads");
+        self.try_call(&[&["run"], options, &["--", program.to_str().unwrap()], workload].concat())
+    }
+
+    pub fn json(&self, args: &[&str]) -> Value {
+        serde_json::from_str(&self.call(&[&["export", "-f", "json"], args].concat())).unwrap()
+    }
+}
+
+pub fn error(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+pub fn cells(path: &Path, sheet: &str) -> Vec<Vec<Data>> {
+    let mut book: Xlsx<_> = open_workbook(path).unwrap();
+    book.worksheet_range(sheet).unwrap().rows().map(<[Data]>::to_vec).collect()
+}
 
 pub fn binary(name: &str) -> PathBuf {
     let test = std::env::current_exe().unwrap();

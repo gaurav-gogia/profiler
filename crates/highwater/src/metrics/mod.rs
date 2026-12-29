@@ -79,6 +79,19 @@ pub struct Def {
     pub help: &'static str,
 }
 
+impl Def {
+    /// The label inside of a sentence: `wall time`, but `RSS peak`.
+    pub fn label_in_text(&self) -> String {
+        let mut letters = self.label.chars();
+        match (letters.next(), letters.next()) {
+            (Some(first), Some(second)) if !second.is_uppercase() => {
+                first.to_lowercase().chain(self.label.chars().skip(1)).collect()
+            }
+            _ => self.label.into(),
+        }
+    }
+}
+
 macro_rules! metrics {
     ($all:ident: $($name:ident = $id:literal, $label:literal, $unit:ident, $headline:literal, $help:literal;)*) => {
         $(pub const $name: &Def =
@@ -307,6 +320,11 @@ impl Serialize for Metric {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn labels_in_sentences_keep_abbreviations() {
+        assert_eq!((TIME_WALL.label_in_text().as_str(), CPU_TOTAL.label_in_text().as_str()), ("wall time", "CPU time"));
+    }
 
     #[test]
     fn unavailable_is_null_with_a_reason() {

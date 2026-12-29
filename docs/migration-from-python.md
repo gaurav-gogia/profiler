@@ -18,7 +18,7 @@ highwater import profiler_results.xlsx
 - The workbook is only read, never changed.
 - Old values keep their own names (`legacy.*`), because they were measured differently. They are never mixed with new ones.
 - `Original File Size` and `Size in DB` become notes. For new runs, declare the paths with `--input` and `--output`, and `highwater` measures the sizes itself. They are then the metrics `size.input` and `size.output`.
-- The exported workbook has a sheet `Legacy (Python)` with all 18 original columns.
+- The exported workbook has a sheet `Legacy (Python)` with all 18 original columns. It is not the first sheet, so scripts must ask for it by name.
 
 ## What the numbers mean now
 

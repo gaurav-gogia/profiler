@@ -2,6 +2,8 @@
 use super::{Failure, USAGE};
 use crate::record::{MarkKind, RunRecord};
 use crate::store::{BootFilter, ExitFilter, Filter, Query, Selector, Warmup};
+use clap::ValueEnum;
+use std::collections::BTreeSet;
 
 pub const SELECTORS: &str = "\
 Selecting runs:
@@ -77,6 +79,33 @@ impl Filters {
     pub fn query(&self, selectors: Vec<Selector>, default: Warmup) -> Query {
         let warmup = self.warmup.unwrap_or(if selectors.is_empty() { default } else { Warmup::Exclude });
         Query { selectors, filter: self.filter(), warmup }
+    }
+
+    /// Whether warmup runs were asked for and not only let through.
+    pub fn wants_warmups(&self) -> bool {
+        matches!(self.warmup, Some(Warmup::Include | Warmup::Only))
+    }
+
+    /// The selection as it could stand on the command line.
+    pub fn describe(&self, selectors: &[Selector]) -> String {
+        let mut out: Vec<String> = selectors.iter().map(Selector::to_string).collect();
+        let mut add = |name: &str, value: &dyn std::fmt::Display| out.push(format!("--{name} {value}"));
+        let word = |v: Option<clap::builder::PossibleValue>| v.map(|v| v.get_name().to_string()).unwrap_or_default();
+        self.program.iter().for_each(|v| add("program", v));
+        self.label.iter().for_each(|v| add("label", v));
+        self.tag.iter().for_each(|v| add("tag", v));
+        self.since.iter().for_each(|v| add("since", v));
+        self.until.iter().for_each(|v| add("until", v));
+        self.host.iter().for_each(|v| add("host", v));
+        if self.exit != ExitFilter::Any {
+            add("exit", &word(self.exit.to_possible_value()));
+        }
+        for (key, value) in &self.note {
+            add("note", &value.as_ref().map_or(key.clone(), |v| format!("{key}={v}")));
+        }
+        self.boot.iter().for_each(|v| add("boot", &word(v.to_possible_value())));
+        self.warmup.iter().for_each(|v| add("warmup", &word(v.to_possible_value())));
+        if out.is_empty() { "all runs".into() } else { out.join(" ") }
     }
 
     /// Whether nothing narrows the selection.
@@ -155,24 +184,37 @@ impl std::ops::Add for LeftOut {
     }
 }
 
+/// Ids that the user named directly or as `last`. Marks do not take them out.
+pub fn named(runs: &[RunRecord], selectors: &[Selector]) -> BTreeSet<i64> {
+    let last = runs.iter().rev().find(|r| !r.warmup).and_then(|r| r.id);
+    let id = |s: &Selector| match s {
+        Selector::Last => last,
+        Selector::Run(id) => Some(*id),
+        _ => None,
+    };
+    selectors.iter().filter_map(id).collect()
+}
+
 impl Include {
+    /// The mark because of which a run does not count.
+    pub fn excludes(&self, run: &RunRecord) -> Option<MarkKind> {
+        MarkKind::ALL.into_iter().find(|kind| run.has_mark(*kind) && !self.include.contains(kind))
+    }
+
     /// Removes marked runs, except those that the user named by id or as `last`.
     pub fn apply(&self, runs: Vec<RunRecord>, selectors: &[Selector]) -> Result<(Vec<RunRecord>, LeftOut), Failure> {
-        let last = if selectors.contains(&Selector::Last) {
-            runs.iter().rev().find(|r| !r.warmup).and_then(|r| r.id)
-        } else {
-            None
-        };
+        let named = named(&runs, selectors);
         let mut out = LeftOut::default();
         let kept: Vec<_> = runs
             .into_iter()
             .filter(|r| {
-                let named = r.id.is_some_and(|id| last == Some(id) || selectors.contains(&Selector::Run(id)));
-                let counts = |kind| !named && r.has_mark(kind) && !self.include.contains(&kind);
-                let (faulty, stale) = (counts(MarkKind::Faulty), counts(MarkKind::Stale));
-                out.faulty += usize::from(faulty);
-                out.stale += usize::from(stale && !faulty);
-                !faulty && !stale
+                let mark = if r.id.is_some_and(|id| named.contains(&id)) { None } else { self.excludes(r) };
+                match mark {
+                    Some(MarkKind::Faulty) => out.faulty += 1,
+                    Some(MarkKind::Stale) => out.stale += 1,
+                    None => {}
+                }
+                mark.is_none()
             })
             .collect();
         if kept.is_empty() && out != LeftOut::default() {

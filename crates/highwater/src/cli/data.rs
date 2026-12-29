@@ -1,17 +1,23 @@
 //! Commands that work on stored runs.
-use super::query::{Filters, Include, SELECTORS};
+use super::query::{Filters, Include, LeftOut, SELECTORS, named};
 use super::{Failure, INTERNAL, Output, USAGE};
-use crate::export::{self, json, table, xlsx};
-use crate::group::Key;
+use crate::export::xlsx::{self, WorkbookError};
+use crate::export::{self, json, table};
+use crate::group::{self, Key};
 use crate::import::xlsx_legacy;
 use crate::metrics::{self, Def};
 use crate::platform::terminal_width;
-use crate::record::RunRecord;
+use crate::record::{MarkKind, RunRecord};
+use crate::report::redact::{HIDDEN, redact};
+use crate::report::tables::{self, Units};
+use crate::report::{self, Dataset, Excluded, Request, Set, Tested};
+use crate::stats::compare::Correction;
 use crate::store::{Selector, Warmup};
 use crate::ui::overview;
 use crate::ui::report::{Layout, Report};
 use crate::ui::term;
 use clap::ValueEnum;
+use std::collections::HashMap;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -28,24 +34,69 @@ pub struct ShowArgs {
     filters: Filters,
 }
 
-/// Compare two sets of stored runs
+/// Compare sets of stored runs with a baseline
 #[derive(clap::Args)]
-#[command(after_help = SELECTORS)]
+#[command(
+    after_help = SELECTORS,
+    override_usage = "highwater compare [OPTIONS] <BASELINE> <CANDIDATE>...\n       \
+                      highwater compare [OPTIONS] --by <KEY> --baseline <GROUP> [RUNS]..."
+)]
 pub struct CompareArgs {
-    #[arg(value_name = "BASELINE")]
-    baseline: Selector,
-    #[arg(value_name = "CANDIDATE")]
-    candidate: Selector,
-    /// Compare this metric, for example time.wall (repeatable)
-    #[arg(long, value_name = "ID", value_parser = metric)]
-    metric: Vec<&'static Def>,
-    /// Smallest change in percent that counts
-    #[arg(long, value_name = "PERCENT", default_value_t = 1.0)]
-    min_effect: f64,
+    /// The baseline and one or more candidates; with --by the runs to split into groups
+    #[arg(value_name = "RUNS")]
+    runs: Vec<Selector>,
+    /// Compare groups of runs that share these: label, program, command, host, boot or note:KEY
+    #[arg(long, value_name = "KEY", value_delimiter = ',', requires = "baseline")]
+    by: Vec<Key>,
+    /// Group that the others are compared with, or a part of its name that no other group has
+    #[arg(long, value_name = "GROUP", requires = "by")]
+    baseline: Option<String>,
+    /// Write the result as JSON, '-' for standard output instead of the table
+    #[arg(long, value_name = "FILE")]
+    json: Option<PathBuf>,
+    #[command(flatten)]
+    judging: Judging,
     #[command(flatten)]
     include: Include,
     #[command(flatten)]
     filters: Filters,
+}
+
+/// How groups are compared.
+#[derive(clap::Args)]
+pub struct Judging {
+    /// Compare this metric, for example time.wall (repeatable). Fewer metrics need less evidence
+    #[arg(long, value_name = "ID", value_parser = metric)]
+    metric: Vec<&'static Def>,
+    /// Smallest change in percent that counts
+    #[arg(long, value_name = "PERCENT", default_value_t = 1.0, value_parser = percent)]
+    min_effect: f64,
+    /// Correction for comparing many things at once
+    #[arg(long, value_name = "METHOD", value_enum, default_value = "holm")]
+    correction: Correction,
+}
+
+impl Judging {
+    fn tested(&self, verbose: bool) -> Tested {
+        let mut named: Vec<&'static Def> = Vec::new();
+        for def in &self.metric {
+            if !named.contains(def) {
+                named.push(def);
+            }
+        }
+        match (named.is_empty(), verbose) {
+            (false, _) => Tested::Named(named),
+            (true, true) => Tested::All,
+            (true, false) => Tested::Headline,
+        }
+    }
+}
+
+fn percent(s: &str) -> Result<f64, String> {
+    match s.parse::<f64>() {
+        Ok(v) if v.is_finite() && v >= 0.0 => Ok(v),
+        _ => Err("expected a number that is not negative".into()),
+    }
 }
 
 fn metric(s: &str) -> Result<&'static Def, String> {
@@ -69,7 +120,7 @@ pub struct ListArgs {
     filters: Filters,
 }
 
-#[derive(Clone, Copy, ValueEnum)]
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Format {
     Json,
     Csv,
@@ -84,16 +135,56 @@ pub struct ExportArgs {
     /// Runs to export; all if omitted
     #[arg(value_name = "RUNS")]
     runs: Vec<Selector>,
-    #[arg(short, long, value_enum)]
-    format: Format,
+    #[arg(short, long, value_enum, required_unless_present = "print_schema")]
+    format: Option<Format>,
     /// File to write, '-' for standard output. An existing file is replaced
     #[arg(short, long, value_name = "FILE", default_value = "-")]
     output: PathBuf,
-    /// Include the time series (JSON only)
+    /// Include the time series (JSON and XLSX; for CSV use --table samples)
     #[arg(long)]
     samples: bool,
+    /// Most points per time series in a workbook. The smallest and largest values are kept
+    #[arg(long, value_name = "N", default_value_t = 2000, value_parser = clap::value_parser!(u32).range(4..))]
+    samples_per_run: u32,
+    /// What a CSV file contains
+    #[arg(long, value_name = "TABLE", value_enum, default_value = "runs")]
+    table: CsvTable,
+    /// Groups for the statistics: label, program, command, host, boot or note:KEY.
+    /// Workbooks use command if omitted, JSON then has no statistics
+    #[arg(long, value_name = "KEY", value_delimiter = ',')]
+    by: Vec<Key>,
+    /// Group that the others are compared with, or a part of its name that no other group has
+    #[arg(long, value_name = "GROUP")]
+    baseline: Option<String>,
+    /// Hide arguments, folders, declared paths and names of environment variables. Labels,
+    /// tags and notes stay
+    #[arg(long)]
+    redact: bool,
+    /// Print the JSON Schema of the JSON format and exit
+    #[arg(long)]
+    print_schema: bool,
+    #[command(flatten)]
+    judging: Judging,
+    #[command(flatten)]
+    include: Include,
     #[command(flatten)]
     filters: Filters,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum CsvTable {
+    /// One row per run
+    Runs,
+    /// One row per run and metric
+    Metrics,
+    /// One row per sample
+    Samples,
+    /// Two rows per run and declared path
+    Sizes,
+    /// One row per group and metric
+    Summary,
+    /// One row per comparison with the baseline
+    Comparisons,
 }
 
 /// Import a workbook written by profiler.py
@@ -144,26 +235,101 @@ pub fn show(args: ShowArgs, output: &Output) -> Result<u8, Failure> {
     Ok(0)
 }
 
+fn usage(message: String, hint: &str) -> Failure {
+    Failure { message, hint: Some(hint.into()), code: USAGE }
+}
+
+/// The group that `wanted` names: exactly, or as the only one that contains it.
+fn baseline(names: &[Vec<String>], wanted: &str) -> Result<usize, Failure> {
+    let names: Vec<String> = names.iter().map(|n| n.join(", ")).collect();
+    if let Some(i) = names.iter().position(|n| n == wanted) {
+        return Ok(i);
+    }
+    let matching: Vec<usize> = (0..names.len()).filter(|&i| names[i].contains(wanted)).collect();
+    match matching[..] {
+        [one] => Ok(one),
+        _ => {
+            const SHOWN: usize = 10;
+            let found = if matching.is_empty() { "no group is" } else { "several groups match" };
+            let candidates: Vec<usize> = if matching.is_empty() { (0..names.len()).collect() } else { matching };
+            let mut list: Vec<_> = candidates.iter().take(SHOWN).map(|&i| format!("'{}'", names[i])).collect();
+            if candidates.len() > SHOWN {
+                list.push(format!("{} more", candidates.len() - SHOWN));
+            }
+            Err(usage(format!("{found} the baseline '{wanted}'"), &format!("the groups are {}", list.join(", "))))
+        }
+    }
+}
+
 pub fn compare(args: CompareArgs, output: &Output) -> Result<u8, Failure> {
+    if args.by.is_empty() && args.runs.len() < 2 {
+        let hint = "for example: highwater compare old new, or: highwater compare --by label --baseline old";
+        return Err(usage("a comparison needs a baseline and at least one candidate".into(), hint));
+    }
     let store = output.open_store()?;
-    let side = |selector: &Selector| {
-        let selectors = std::slice::from_ref(selector);
+    let select = |selectors: &[Selector]| {
         let runs = store.select(&args.filters.query(selectors.to_vec(), Warmup::Exclude))?;
         args.include.apply(runs, selectors)
     };
-    let ((a, out_a), (b, out_b)) = (side(&args.baseline)?, side(&args.candidate)?);
-    let names = (args.baseline.to_string(), args.candidate.to_string());
-    let defs = if args.metric.is_empty() {
-        metrics::known().filter(|d| output.verbose || d.headline).collect()
+    let mut left_out = LeftOut::default();
+    let mut selected = Vec::new();
+    if args.by.is_empty() {
+        for selector in &args.runs {
+            let (runs, out) = select(std::slice::from_ref(selector))?;
+            left_out = left_out + out;
+            selected.push(runs);
+        }
     } else {
-        args.metric
+        let (runs, out) = select(&args.runs)?;
+        left_out = out;
+        selected.push(not_empty(runs)?);
+    }
+    let (headings, sets, baseline) = match &args.baseline {
+        Some(wanted) => {
+            let groups = group::group(&selected[0], &args.by);
+            let names = group::names(&groups);
+            let position = baseline(&names, wanted)?;
+            if groups.len() < 2 {
+                return Err(usage(
+                    "all runs are in one group, so there is nothing to compare".into(),
+                    "try another --by",
+                ));
+            }
+            let sets = groups.into_iter().zip(names).map(|(g, names)| Set { names, runs: g.runs }).collect();
+            (args.by.iter().map(|k| k.heading().to_string()).collect(), sets, position)
+        }
+        None => {
+            let sets: Vec<Set> = args
+                .runs
+                .iter()
+                .zip(&selected)
+                .map(|(s, runs)| Set { names: vec![s.to_string()], runs: runs.iter().collect() })
+                .collect();
+            (vec!["Runs".to_string()], sets, 0)
+        }
     };
-    let notes: Vec<String> = (out_a + out_b).text().into_iter().collect();
-    print(
-        false,
-        |w, layout| overview::comparison(w, (&names.0, &a), (&names.1, &b), &defs, args.min_effect, &notes, layout),
-        output,
-    );
+    let data = report::build(Request {
+        selection: args.filters.describe(&args.runs),
+        headings,
+        sets,
+        baseline: Some(baseline),
+        tested: args.judging.tested(output.verbose),
+        min_effect: args.judging.min_effect,
+        correction: args.judging.correction,
+        excluded: Vec::new(),
+    });
+    if let Some(path) = &args.json {
+        let write = || export::write(path, &json::compared(&data)?);
+        write().map_err(|e: io::Error| Failure {
+            message: format!("cannot write '{}': {e}", path.display()),
+            hint: None,
+            code: INTERNAL,
+        })?;
+    }
+    if args.json.as_deref() != Some(Path::new("-")) {
+        let notes: Vec<String> = left_out.text().into_iter().collect();
+        print(false, |w, layout| overview::comparison(w, &data, &notes, layout), output);
+    }
     Ok(0)
 }
 
@@ -179,26 +345,108 @@ pub fn list(args: ListArgs, output: &Output) -> Result<u8, Failure> {
     Ok(0)
 }
 
+/// The statistics of an export. All selected runs are exported, but not all of them count.
+fn dataset(args: &ExportArgs, runs: &mut [RunRecord], verbose: bool) -> Result<Dataset, Failure> {
+    let named = named(runs, &args.runs);
+    let mut excluded = Vec::new();
+    let mut counted = Vec::new();
+    for r in runs.iter() {
+        let named = r.id.is_some_and(|id| named.contains(&id));
+        let warmup = (r.warmup && !args.filters.wants_warmups()).then_some("warmup");
+        match warmup.or(args.include.excludes(r).map(MarkKind::as_str)).filter(|_| !named) {
+            Some(reason) => excluded.push(Excluded { run: r.id, reason: reason.into() }),
+            None => counted.push(r),
+        }
+    }
+    let keys = if args.by.is_empty() { &[Key::Command][..] } else { &args.by };
+    let groups = group::group(counted, keys);
+    let full_names = group::names(&groups);
+    let baseline = args.baseline.as_deref().map(|wanted| baseline(&full_names, wanted)).transpose()?;
+    let names = if args.redact { group::redacted_names(&groups, keys) } else { full_names };
+    let members: Vec<Vec<Option<i64>>> = groups.iter().map(|g| g.runs.iter().map(|r| r.id).collect()).collect();
+
+    if args.redact {
+        runs.iter_mut().for_each(redact);
+    }
+    let by_id: HashMap<Option<i64>, &RunRecord> = runs.iter().map(|r| (r.id, r)).collect();
+    let sets = names
+        .into_iter()
+        .zip(members)
+        .map(|(names, ids)| Set { names, runs: ids.iter().map(|id| by_id[id]).collect() })
+        .collect();
+    Ok(report::build(Request {
+        selection: if args.redact { HIDDEN.into() } else { args.filters.describe(&args.runs) },
+        headings: keys.iter().map(|k| k.heading().to_string()).collect(),
+        sets,
+        baseline,
+        tested: args.judging.tested(verbose),
+        min_effect: args.judging.min_effect,
+        correction: args.judging.correction,
+        excluded,
+    }))
+}
+
 pub fn export(args: ExportArgs, output: &Output) -> Result<u8, Failure> {
     use std::io::IsTerminal;
-    if matches!(args.format, Format::Xlsx) && args.output == Path::new("-") && io::stdout().is_terminal() {
-        return Err(Failure {
-            message: "a workbook cannot be shown in a terminal".into(),
-            hint: Some("add --output results.xlsx".into()),
-            code: USAGE,
-        });
+    let Some(format) = args.format.filter(|_| !args.print_schema) else {
+        let _ = term::stdout().write_all(json::SCHEMA.as_bytes()); // closed pipe
+        return Ok(0);
+    };
+    if format == Format::Xlsx && args.output == Path::new("-") && io::stdout().is_terminal() {
+        return Err(usage("a workbook cannot be shown in a terminal".into(), "add --output results.xlsx"));
+    }
+    if args.table != CsvTable::Runs && format != Format::Csv {
+        return Err(usage("--table is only for CSV".into(), "a workbook has all tables, and JSON has all values"));
+    }
+    if args.table == CsvTable::Comparisons && args.baseline.is_none() {
+        return Err(usage("comparisons need a baseline".into(), "add --baseline, and --by to choose the groups"));
+    }
+    if args.samples && (format == Format::Md || (format == Format::Csv && args.table != CsvTable::Samples)) {
+        output.note("--samples has no effect here; use JSON, a workbook, or CSV with --table samples");
     }
     let store = output.open_store()?;
-    let mut runs = store.select(&args.filters.query(args.runs, Warmup::Include))?;
-    if args.samples {
+    let mut runs = store.select(&args.filters.query(args.runs.clone(), Warmup::Include))?;
+    if matches!(format, Format::Json | Format::Xlsx) && args.samples || args.table == CsvTable::Samples {
         runs.iter_mut().try_for_each(|r| store.load_samples(r))?;
     }
+    let with_statistics = match format {
+        Format::Json => !args.by.is_empty() || args.baseline.is_some(),
+        Format::Csv => matches!(args.table, CsvTable::Summary | CsvTable::Comparisons),
+        Format::Md => false,
+        Format::Xlsx => true,
+    };
+    let data = if with_statistics {
+        Some(dataset(&args, &mut runs, output.verbose)?)
+    } else {
+        if args.redact {
+            runs.iter_mut().for_each(redact);
+        }
+        None
+    };
     let failed = |e: String| Failure { message: format!("cannot export: {e}"), hint: None, code: INTERNAL };
-    let content = match args.format {
-        Format::Json => json::many(&runs, args.samples).map_err(|e| failed(e.to_string()))?,
-        Format::Csv => table::csv(&runs).map_err(|e| failed(e.to_string()))?,
+    let statistics = || data.as_ref().expect("built for this format");
+    let content = match format {
+        Format::Json => json::many(&runs, data.as_ref(), args.samples).map_err(|e| failed(e.to_string()))?,
+        Format::Csv => {
+            let content = match args.table {
+                CsvTable::Runs => table::runs(&runs),
+                CsvTable::Metrics => tables::metrics(&runs),
+                CsvTable::Samples => tables::samples(&runs),
+                CsvTable::Sizes => tables::sizes(&runs),
+                CsvTable::Summary => tables::summary(statistics(), Units::Base),
+                CsvTable::Comparisons => tables::comparisons(statistics()),
+            };
+            table::csv(&content).map_err(|e| failed(e.to_string()))?
+        }
         Format::Md => table::markdown(&runs).into_bytes(),
-        Format::Xlsx => xlsx::workbook(&runs).map_err(|e| failed(e.to_string()))?,
+        Format::Xlsx => {
+            let points = args.samples.then_some(args.samples_per_run as usize);
+            xlsx::workbook(&runs, statistics(), points).map_err(|e| Failure {
+                hint: matches!(e, WorkbookError::TooManySeries(_))
+                    .then(|| "select fewer runs, or leave out --samples".into()),
+                ..failed(e.to_string())
+            })?
+        }
     };
     export::write(&args.output, &content).map_err(|e| failed(format!("'{}': {e}", args.output.display())))?;
     if args.output != Path::new("-") && !output.quiet {

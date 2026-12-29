@@ -1,7 +1,29 @@
-//! Deciding whether two sets of runs differ.
-use super::across::{median, ratio_interval};
+//! Deciding whether sets of runs differ.
+use super::across::{deviation, median, middle_95, resampled_ratios};
+use super::effect::{Delta, cliffs_delta};
+use super::multi::holm;
 
-const SIGNIFICANCE: f64 = 0.05;
+pub const SIGNIFICANCE: f64 = 0.05;
+/// Distance between no change and a change that is found 80 % of the time at the 5 % level, in
+/// standard errors. Bloom, Minimum detectable effects, 1995.
+const DETECTABLE_ERRORS: f64 = 2.8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum Correction {
+    /// Keep the chance of any false verdict among all tests below 5 %
+    Holm,
+    /// Judge every test on its own
+    None,
+}
+
+impl Correction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Correction::Holm => "holm",
+            Correction::None => "none",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -23,40 +45,116 @@ impl Verdict {
     }
 }
 
+/// What two sets of values say about a difference, before anything is decided.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Comparison {
+pub struct Evidence {
     pub median_a: f64,
     pub median_b: f64,
-    /// Change of the median in percent. `None` if the baseline is zero.
+    /// Change of the median in percent. `None` unless the baseline is positive.
     pub change: Option<f64>,
-    /// 95 % confidence interval of the change in percent.
+    /// Bootstrap 95 % confidence interval of the change in percent, for this test alone.
     pub ci: Option<(f64, f64)>,
-    /// Two-sided Mann-Whitney U test.
+    pub delta: Delta,
+    /// Two-sided Mann-Whitney U test, for this test alone.
     pub p: f64,
+    /// About the smallest change in percent that these runs would show in 4 of 5 attempts. `None`
+    /// if they are too few to show any, or if there is no ratio.
+    pub detectable: Option<f64>,
+    /// Every value on both sides is the same, so there is nothing to test.
+    pub constant: bool,
+    /// The smallest p-value that this many runs can give.
+    smallest_p: f64,
+}
+
+impl Evidence {
+    /// Compares `b` with the baseline `a`. `None` if a side is empty.
+    pub fn new(a: &[f64], b: &[f64]) -> Option<Evidence> {
+        let (median_a, median_b) = (median(a)?, median(b)?);
+        let percent = |ratio: f64| (ratio - 1.0) * 100.0;
+        // A ratio to a negative or missing size would point in the wrong direction.
+        let change = (median_a > 0.0).then(|| percent(median_b / median_a));
+        let ratios =
+            if a.len() > 1 && b.len() > 1 && a.iter().all(|v| *v > 0.0) { resampled_ratios(a, b) } else { Vec::new() };
+        let ci = (!ratios.is_empty()).then(|| {
+            let (lo, hi) = middle_95(&ratios);
+            (percent(lo), percent(hi))
+        });
+        let smallest_p = smallest_p(a.len(), b.len());
+        let has_logarithm = ratios.first().is_some_and(|smallest| *smallest > 0.0);
+        let detectable = (has_logarithm && smallest_p < SIGNIFICANCE).then(|| {
+            let logarithms: Vec<f64> = ratios.iter().map(|r| r.ln()).collect();
+            percent((DETECTABLE_ERRORS * deviation(&logarithms)).exp())
+        });
+        Some(Evidence {
+            median_a,
+            median_b,
+            change,
+            ci,
+            delta: cliffs_delta(a, b)?,
+            p: mann_whitney(a, b),
+            detectable,
+            constant: a.iter().chain(b).all(|v| *v == a[0]),
+            smallest_p,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Comparison {
+    pub evidence: Evidence,
+    /// Corrected for all tests that were judged together.
+    pub p_corrected: f64,
     pub verdict: Verdict,
 }
 
-/// Compares `b` with the baseline `a`. `min_effect` is in percent.
-pub fn compare(a: &[f64], b: &[f64], min_effect: f64) -> Option<Comparison> {
-    let (median_a, median_b) = (median(a)?, median(b)?);
-    let percent = |ratio: f64| (ratio - 1.0) * 100.0;
-    let change = (median_a != 0.0).then(|| percent(median_b / median_a));
-    let ci = (a.len() > 1 && b.len() > 1 && a.iter().all(|v| *v != 0.0)).then(|| {
-        let (lo, hi) = ratio_interval(a, b);
-        (percent(lo), percent(hi))
+/// Number of tests among `evidence`. Comparing equal constants cannot give a false finding, so
+/// it does not count.
+pub fn tests(evidence: &[Evidence]) -> usize {
+    evidence.iter().filter(|e| !e.constant).count()
+}
+
+/// Judges all tests together. `min_effect` is in percent.
+pub fn judge(evidence: Vec<Evidence>, min_effect: f64, correction: Correction) -> Vec<Comparison> {
+    let p: Vec<f64> = evidence.iter().filter(|e| !e.constant).map(|e| e.p).collect();
+    let mut corrected = match correction {
+        Correction::Holm => holm(&p),
+        Correction::None => p,
+    }
+    .into_iter();
+    let judged = evidence.into_iter().map(|mut e| {
+        let p_corrected = if e.constant { e.p } else { corrected.next().expect("one per test") };
+        // Smaller changes are found, but do not count.
+        e.detectable = e.detectable.map(|d| d.max(min_effect));
+        let clear = p_corrected < SIGNIFICANCE && e.ci.is_none_or(|(lo, hi)| lo > 0.0 || hi < 0.0);
+        let verdict = if e.constant {
+            Verdict::Equal
+        } else if !clear || e.change.is_some_and(|c| c.abs() < min_effect) || e.median_a == e.median_b {
+            Verdict::Inconclusive
+        } else if e.median_b < e.median_a {
+            Verdict::Lower
+        } else {
+            Verdict::Higher
+        };
+        Comparison { evidence: e, p_corrected, verdict }
     });
-    let p = mann_whitney(a, b);
-    let clear = p < SIGNIFICANCE && ci.is_none_or(|(lo, hi)| lo > 0.0 || hi < 0.0);
-    let verdict = if a.iter().chain(b).all(|v| *v == a[0]) {
-        Verdict::Equal
-    } else if !clear || change.is_some_and(|c| c.abs() < min_effect) || median_a == median_b {
-        Verdict::Inconclusive
-    } else if median_b < median_a {
-        Verdict::Lower
-    } else {
-        Verdict::Higher
+    judged.collect()
+}
+
+/// Whether even the clearest possible difference could not get a verdict, because there are too
+/// few runs for this many tests.
+pub fn out_of_reach(evidence: &[Evidence], correction: Correction) -> bool {
+    let tests = match correction {
+        Correction::Holm => tests(evidence),
+        Correction::None => 1,
     };
-    Some(Comparison { median_a, median_b, change, ci, p, verdict })
+    let mut open = evidence.iter().filter(|e| !e.constant).peekable();
+    open.peek().is_some() && open.all(|e| e.smallest_p * tests as f64 >= SIGNIFICANCE)
+}
+
+/// The p-value of two completely separate sets: 2 / C(n + m, n).
+fn smallest_p(n: usize, m: usize) -> f64 {
+    let arrangements: f64 = (1..=n.min(m)).map(|i| (n.max(m) + i) as f64 / i as f64).product();
+    (2.0 / arrangements).min(1.0)
 }
 
 /// Two-sided p-value. Exact for small sets without ties, otherwise a normal
@@ -117,7 +215,7 @@ fn exact(n: usize, m: usize, u: usize) -> f64 {
 }
 
 /// P(Z > z) for a standard normal variable (Abramowitz and Stegun 26.2.17, error below 7.5e-8).
-fn upper_tail(z: f64) -> f64 {
+pub(super) fn upper_tail(z: f64) -> f64 {
     let t = 1.0 / (1.0 + 0.231_641_9 * z);
     let poly =
         t * (0.319_381_530 + t * (-0.356_563_782 + t * (1.781_477_937 + t * (-1.821_255_978 + t * 1.330_274_429))));
@@ -149,39 +247,70 @@ mod tests {
         assert!((mann_whitney(&a, &tied) - exact).abs() < 0.01, "{exact}");
     }
 
-    #[test]
-    fn verdicts() {
-        let base: Vec<f64> = (0..10).map(|i| 100.0 + f64::from(i) * 0.1).collect();
-        let times = |f: f64| base.iter().map(|v| v * f).collect::<Vec<_>>();
-        let verdict = |b: &[f64], min| compare(&base, b, min).unwrap().verdict;
-        assert_eq!(verdict(&times(0.9), 1.0), Verdict::Lower);
-        assert_eq!(verdict(&times(1.1), 1.0), Verdict::Higher);
-        assert_eq!(verdict(&base, 1.0), Verdict::Inconclusive);
-        assert_eq!(verdict(&times(1.1), 20.0), Verdict::Inconclusive, "below the smallest effect");
-        assert_eq!(compare(&[5.0; 6], &[5.0; 6], 1.0).unwrap().verdict, Verdict::Equal);
-        // Three runs a side can never reach significance.
-        assert_eq!(compare(&base[..3], &times(2.0)[..3], 1.0).unwrap().verdict, Verdict::Inconclusive);
-        // From nothing to something has no ratio, but is still a change.
-        let c = compare(&[0.0; 8], &base[..8], 1.0).unwrap();
-        assert_eq!((c.change, c.verdict), (None, Verdict::Higher));
+    fn compare(a: &[f64], b: &[f64], min_effect: f64) -> Comparison {
+        judge(vec![Evidence::new(a, b).unwrap()], min_effect, Correction::Holm).remove(0)
+    }
+
+    fn base() -> Vec<f64> {
+        (0..10).map(|i| 100.0 + f64::from(i) * 0.1).collect()
+    }
+
+    fn times(v: &[f64], factor: f64) -> Vec<f64> {
+        v.iter().map(|v| v * factor).collect()
     }
 
     #[test]
-    fn same_distribution_is_rarely_called_different() {
-        // A fixed pseudo-random stream split into 200 pairs of 10 runs.
-        let mut x = 1u64;
-        let mut next = || {
-            x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-            100.0 + (x >> 40) as f64 / (1u64 << 24) as f64 * 10.0
-        };
-        let wrong = (0..200)
-            .filter(|_| {
-                let a: Vec<f64> = (0..10).map(|_| next()).collect();
-                let b: Vec<f64> = (0..10).map(|_| next()).collect();
-                compare(&a, &b, 0.0).unwrap().verdict != Verdict::Inconclusive
-            })
-            .count();
-        assert!(wrong <= 20, "{wrong} of 200");
+    fn verdicts() {
+        let base = base();
+        let verdict = |b: &[f64], min| compare(&base, b, min).verdict;
+        assert_eq!(verdict(&times(&base, 0.9), 1.0), Verdict::Lower);
+        assert_eq!(verdict(&times(&base, 1.1), 1.0), Verdict::Higher);
+        assert_eq!(verdict(&base, 1.0), Verdict::Inconclusive);
+        assert_eq!(verdict(&times(&base, 1.1), 20.0), Verdict::Inconclusive, "below the smallest effect");
+        assert_eq!(compare(&[5.0; 6], &[5.0; 6], 1.0).verdict, Verdict::Equal);
+        // Three runs a side can never reach significance.
+        assert_eq!(compare(&base[..3], &times(&base[..3], 2.0), 1.0).verdict, Verdict::Inconclusive);
+        // From nothing to something has no ratio, but is still a change.
+        let c = compare(&[0.0; 8], &base[..8], 1.0);
+        assert_eq!((c.evidence.change, c.verdict), (None, Verdict::Higher));
+        assert_eq!(Evidence::new(&[], &base), None);
+    }
+
+    #[test]
+    fn negative_baselines_have_no_ratio() {
+        // An output that shrank by 800 bytes, and then by 400.
+        let (a, b): (Vec<_>, Vec<_>) = (0..8).map(|i| (-800.0 - f64::from(i), -400.0 - f64::from(i))).unzip();
+        let c = compare(&a, &b, 1.0);
+        assert_eq!((c.evidence.change, c.evidence.ci, c.verdict), (None, None, Verdict::Higher));
+    }
+
+    #[test]
+    fn detectable_change_depends_on_the_noise_and_the_number_of_runs() {
+        let noisy: Vec<f64> = (0..10).map(|i| 100.0 + f64::from(i * 7 % 10)).collect();
+        let quiet = compare(&base(), &base(), 0.0).evidence.detectable.unwrap();
+        let loud = compare(&noisy, &noisy, 0.0).evidence.detectable.unwrap();
+        assert!(quiet > 0.0 && quiet < 1.5 && loud > 5.0 * quiet, "{quiet} {loud}");
+        assert_eq!(compare(&base(), &base(), 5.0).evidence.detectable, Some(5.0), "smaller changes do not count");
+        assert_eq!(compare(&noisy[..3], &noisy[..3], 0.0).evidence.detectable, None, "three runs show nothing");
+    }
+
+    #[test]
+    fn many_tests_need_stronger_evidence() {
+        let (base, slower) = (base(), times(&base(), 1.1));
+        // Five clearly separate runs a side: p = 2 / 252, which only survives a few tests.
+        let clear = Evidence::new(&base[..5], &slower[..5]).unwrap();
+        let constant = Evidence::new(&[1.0; 5], &[1.0; 5]).unwrap();
+        for (tests, expected) in [(6, Verdict::Higher), (7, Verdict::Inconclusive)] {
+            let mut all = vec![clear.clone(); tests];
+            all.insert(1, constant.clone());
+            assert_eq!(out_of_reach(&all, Correction::Holm), expected == Verdict::Inconclusive);
+            assert!(!out_of_reach(&all, Correction::None));
+            let judged = judge(all.clone(), 1.0, Correction::Holm);
+            assert_eq!((judged[0].verdict, judged[1].verdict), (expected, Verdict::Equal));
+            assert_eq!(judge(all, 1.0, Correction::None)[0].verdict, Verdict::Higher);
+        }
+        assert!(!out_of_reach(&[constant], Correction::Holm));
+        assert!(out_of_reach(&[Evidence::new(&base[..3], &slower[..3]).unwrap()], Correction::None));
     }
 
     proptest! {

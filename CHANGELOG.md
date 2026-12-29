@@ -4,6 +4,9 @@
 
 ### Before you upgrade
 
+- `compare` now corrects its p-values for the number of comparisons (Holm's method). A verdict that was `lower` or `higher` can become `inconclusive`. Name the metrics that matter with `--metric`, or use `--correction none` for the old behavior. The reasons are in [docs/methodology.md](docs/methodology.md#statistics).
+- The first sheet of a workbook is now `Summary`. Programs that read the first sheet need the name `Runs`, for example `pandas.read_excel(file, sheet_name="Runs")`.
+- In CSV files, text that a spreadsheet would run as a formula starts with an apostrophe. This affects text that begins with `=`, `+`, `-`, `@`, a tab or a carriage return, unless it is a number.
 - The result store gets a new schema. The first command that opens an older store upgrades it and keeps the original next to it, for example as `highwater.db.v1.bak`. Version 0.1.0 cannot open the upgraded file, but it can open the backup.
 
 ### Added
@@ -20,12 +23,20 @@
 - Every run records which boot of the machine it belongs to. `run` warns if the same command already ran since the last reboot, and `--require-fresh-boot` refuses to start.
 - `doctor` shows the last boot and explains when a shutdown or reboot does not empty the caches.
 - Views for direct use with SQL, see [docs/sql.md](docs/sql.md).
+- `compare` accepts several candidates for one baseline, or splits runs into groups with `--by` and `--baseline`. It shows Cliff's delta, the p-value, and which changes the runs could have shown at all. `--json` writes the result to a file.
+- `compare` and `show` warn about values that rise or fall from run to run, failed runs, runs in more than one group, and too few runs for the number of comparisons.
+- Workbooks have the new sheets `Summary`, `Charts`, `Checks`, `Methods`, and `Sizes` if paths were declared. The charts can be edited in Excel. With `--samples` there is a sheet with time series, and charts of a typical run of each group. `--by` and `--baseline` choose the groups.
+- `export -f csv --table` writes other tables: `metrics`, `samples`, `sizes`, `summary` and `comparisons`.
+- `export -f json --by` adds statistics and comparisons under the key `statistics`. The format is described by a [JSON Schema](docs/schema/highwater-1.schema.json), which `export --print-schema` prints.
+- `export --redact` hides arguments, folders, declared paths and names of environment variables. Labels, tags, notes and the name of the program stay.
 - The workbook explains every metric in its sheet `Definitions`.
 
 ### Changed
 
 - `--since` accepts only dates. Any other text was compared as text before and selected the wrong runs.
 - A label that looks like a range, for example `40..57`, now needs `label:` in front.
+- The same runs give the same workbook, byte for byte. Its creation date is the time of the newest run.
+- Markdown tables show labels and commands as they are, even if they contain Markdown or HTML.
 - `compare` also warns if the runs were measured by different versions of `highwater`.
 - The directory given with `--cwd` is stored as an absolute path.
 - CSV files and workbooks have the new columns `marks`, `config_repeat`, `boot_run` and `boot_repeat` at the end. JSON has the new keys `marks`, `config_repeat` and `boot`.

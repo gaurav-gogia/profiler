@@ -1,11 +1,15 @@
 //! Statistics across repeated runs. No normal distribution is assumed.
 
-const RESAMPLES: usize = 10_000;
+pub const RESAMPLES: usize = 10_000;
+/// Large groups are resampled less often, so that ten thousand runs do not take minutes. Their
+/// intervals are narrow, so the missing resamples hardly matter.
+const MOST_DRAWS: usize = 10_000_000;
+const FEWEST_RESAMPLES: usize = 1_000;
 
 /// SplitMix64. Resampling needs speed and a fixed seed, not unpredictability.
-struct Rng(u64);
+pub struct Rng(u64);
 impl Rng {
-    fn below(&mut self, n: usize) -> usize {
+    pub fn below(&mut self, n: usize) -> usize {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -41,19 +45,39 @@ fn resampled_median(v: &[f64], rng: &mut Rng, buffer: &mut Vec<f64>) -> f64 {
     if odd { *m } else { (*m + below.iter().copied().fold(f64::MIN, f64::max)) / 2.0 }
 }
 
-fn interval(mut statistic: impl FnMut(&mut Rng) -> f64) -> (f64, f64) {
+/// Sorted values of a statistic over resamples of groups with up to `n` runs.
+pub fn resampled(n: usize, mut statistic: impl FnMut(&mut Rng) -> f64) -> Vec<f64> {
     let mut rng = Rng(0x6869_6768_7761_7465);
-    let v = sorted(&(0..RESAMPLES).map(|_| statistic(&mut rng)).collect::<Vec<_>>());
-    (quantile(&v, 0.025), quantile(&v, 0.975))
+    let times = (MOST_DRAWS / n.max(1)).clamp(FEWEST_RESAMPLES, RESAMPLES);
+    sorted(&(0..times).map(|_| statistic(&mut rng)).collect::<Vec<_>>())
+}
+
+/// The range that holds the middle 95 % of sorted values.
+pub fn middle_95(sorted: &[f64]) -> (f64, f64) {
+    (quantile(sorted, 0.025), quantile(sorted, 0.975))
+}
+
+/// Resampled values of `median(b) / median(a)`, sorted.
+pub fn resampled_ratios(a: &[f64], b: &[f64]) -> Vec<f64> {
+    let mut buffer = Vec::new();
+    resampled(a.len().max(b.len()), |rng| {
+        let base = resampled_median(a, rng, &mut buffer);
+        resampled_median(b, rng, &mut buffer) / base
+    })
 }
 
 /// Bootstrap 95 % confidence interval of `median(b) / median(a)`.
 pub fn ratio_interval(a: &[f64], b: &[f64]) -> (f64, f64) {
-    let mut buffer = Vec::new();
-    interval(|rng| {
-        let base = resampled_median(a, rng, &mut buffer);
-        resampled_median(b, rng, &mut buffer) / base
-    })
+    middle_95(&resampled_ratios(a, b))
+}
+
+/// Sample standard deviation. Zero for a single value.
+pub fn deviation(v: &[f64]) -> f64 {
+    if v.len() < 2 {
+        return 0.0;
+    }
+    let mean = v.iter().sum::<f64>() / v.len() as f64;
+    (v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (v.len() - 1) as f64).sqrt()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -76,7 +100,6 @@ pub fn summarize(v: &[f64]) -> Option<Summary> {
     let (min, max) = (*s.first()?, *s.last()?);
     let n = v.len();
     let mean = v.iter().sum::<f64>() / n as f64;
-    let sd = if n > 1 { (v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1) as f64).sqrt() } else { 0.0 };
     let (q1, q3) = (quantile(&s, 0.25), quantile(&s, 0.75));
     let reach = 1.5 * (q3 - q1);
     let outliers = if n < 4 {
@@ -85,8 +108,8 @@ pub fn summarize(v: &[f64]) -> Option<Summary> {
         (0..n).filter(|&i| v[i] < q1 - reach || v[i] > q3 + reach).collect()
     };
     let mut buffer = Vec::new();
-    let ci = (n > 1).then(|| interval(|rng| resampled_median(v, rng, &mut buffer)));
-    Some(Summary { n, median: quantile(&s, 0.5), ci, mean, sd, min, max, outliers })
+    let ci = (n > 1).then(|| middle_95(&resampled(n, |rng| resampled_median(v, rng, &mut buffer))));
+    Some(Summary { n, median: quantile(&s, 0.5), ci, mean, sd: deviation(v), min, max, outliers })
 }
 
 #[cfg(test)]

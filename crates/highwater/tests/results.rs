@@ -1,46 +1,12 @@
 //! Storing, repeating, listing, exporting and importing runs.
 #[allow(dead_code)]
 mod common;
-use calamine::{Data, Reader, Xlsx, open_workbook};
-use common::binary;
+use calamine::Data;
+use common::{Lab, binary, cells, error};
 use highwater::import::xlsx_legacy;
 use serde_json::Value;
 use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
-
-struct Lab {
-    dir: tempfile::TempDir,
-}
-
-impl Lab {
-    fn new() -> Lab {
-        Lab { dir: tempfile::tempdir().unwrap() }
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.dir.path().join(name)
-    }
-
-    fn try_call(&self, args: &[&str]) -> Output {
-        Command::new(binary("highwater")).current_dir(self.dir.path()).args(args).stdin(Stdio::null()).output().unwrap()
-    }
-
-    #[track_caller]
-    fn call(&self, args: &[&str]) -> String {
-        let out = self.try_call(args);
-        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
-        String::from_utf8(out.stdout).unwrap()
-    }
-
-    fn run(&self, options: &[&str], workload: &[&str]) -> Output {
-        let program = binary("hw-workloads");
-        self.try_call(&[&["run"], options, &["--", program.to_str().unwrap()], workload].concat())
-    }
-
-    fn json(&self, args: &[&str]) -> Value {
-        serde_json::from_str(&self.call(&[&["export", "-f", "json"], args].concat())).unwrap()
-    }
-}
+use std::process::{Command, Stdio};
 
 /// The legacy workbook was written by the `save_to_excel` function of profiler.py.
 /// Tests may run on another system than the one that built them, hence `include_bytes`.
@@ -48,11 +14,6 @@ fn legacy_workbook(lab: &Lab) -> PathBuf {
     let path = lab.path("legacy.xlsx");
     std::fs::write(&path, include_bytes!("data/legacy.xlsx")).unwrap();
     path
-}
-
-fn cells(path: &PathBuf, sheet: &str) -> Vec<Vec<Data>> {
-    let mut book: Xlsx<_> = open_workbook(path).unwrap();
-    book.worksheet_range(sheet).unwrap().rows().map(<[Data]>::to_vec).collect()
 }
 
 #[test]
@@ -173,10 +134,6 @@ fn a_v1_store_exports_the_same_values_after_its_upgrade() {
     assert!(lab.try_call(&["list"]).stderr.is_empty());
     let old: Value = serde_json::from_str(include_str!("data/store-v1.json")).unwrap();
     assert_contains(&lab.json(&["--samples"]), &old, "export");
-}
-
-fn error(out: &Output) -> String {
-    String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
 fn ids(runs: &Value) -> Vec<i64> {

@@ -1,9 +1,10 @@
 //! The report printed after a run.
 use super::theme::{self, Glyphs};
 use super::{charts, units};
-use crate::metrics::{self as m, Metric, Quality, Unit};
+use crate::metrics::{self as m, Metric, Quality};
 use crate::platform::Exit;
 use crate::record::RunRecord;
+use crate::report::series::{self, Series};
 use crate::sizes::{Size, State};
 use crate::stats::series::window_rates;
 use anstyle::Style;
@@ -69,29 +70,10 @@ impl Report<'_> {
     /// The report followed by one chart per time series.
     pub fn write_with_charts(&self, w: &mut impl Write, layout: Layout) -> io::Result<()> {
         self.write(w, layout)?;
-        let samples = &self.0.samples;
-        let slow = || samples.iter().filter(|s| s.has_slow);
-        let rate = |points: Vec<(u64, f64)>, scale: f64| -> Vec<(u64, f64)> {
-            let mut t = points.first().map_or(0, |p| p.0);
-            let mut out = Vec::new();
-            for (rate, dt) in window_rates(&points, crate::engine::summary::RATE_WINDOW_NS) {
-                out.push((t, rate * scale));
-                t += dt as u64;
+        for Series { name, unit, points } in series::all(&self.0.samples) {
+            if ![series::CPU, series::RSS, series::THREADS, series::READ, series::WRITTEN].contains(&name) {
+                continue; // the terminal has room for the most important ones only
             }
-            out
-        };
-        let series = [
-            ("CPU", Unit::Cores, rate(samples.iter().map(|s| (s.t_ns, s.cpu_us as f64)).collect(), 1e-6)),
-            ("RSS, tree", Unit::Bytes, slow().map(|s| (s.t_ns, s.rss as f64)).collect()),
-            ("Threads", Unit::Count, samples.iter().map(|s| (s.t_ns, f64::from(s.tasks))).collect()),
-            ("Read", Unit::BytesPerSecond, rate(slow().filter_map(|s| Some((s.t_ns, s.rchar? as f64))).collect(), 1.0)),
-            (
-                "Written",
-                Unit::BytesPerSecond,
-                rate(slow().filter_map(|s| Some((s.t_ns, s.wchar? as f64))).collect(), 1.0),
-            ),
-        ];
-        for (name, unit, points) in series {
             let max = points.iter().map(|p| p.1).fold(0.0, f64::max);
             if points.len() < 2 || max <= 0.0 {
                 continue; // nothing to see, and the table has the totals

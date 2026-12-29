@@ -315,7 +315,7 @@ pub fn run(args: RunArgs, output: &Output) -> Result<i32, Failure> {
     if let Some(path) = &args.json {
         let text = match &records[..] {
             [one] => json::one(one, !args.no_samples),
-            many => json::many(many, !args.no_samples),
+            many => json::many(many, None, !args.no_samples),
         };
         text.map_err(std::io::Error::from).and_then(|t| export::write(path, &t)).map_err(|e| Failure {
             message: format!("cannot write the JSON result to '{}': {e}", path.display()),

@@ -1,0 +1,364 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "highwater JSON, schema version 1",
+  "description": "Documents written by 'highwater run --json', 'highwater export --format json' and 'highwater compare --json'. Within version 1, new keys, metrics, units and checks may be added, so readers must ignore what they do not know. A key is only removed, renamed or changed in type together with a new version. All values are in base units: nanoseconds and bytes. A value that was not measured is null, never zero.",
+  "type": "object",
+  "required": ["schema_version"],
+  "anyOf": [
+    { "$ref": "#/$defs/run" },
+    { "$ref": "#/$defs/collection" },
+    { "$ref": "#/$defs/comparison_only" }
+  ],
+  "$defs": {
+    "schema_version": { "const": 1 },
+    "run_id": {
+      "description": "Number of the run in the store, or null if it was not stored.",
+      "type": ["integer", "null"]
+    },
+    "interval": {
+      "description": "Lower and upper end of a 95 % interval, or null if there is too little data.",
+      "type": ["array", "null"],
+      "items": { "type": "number" },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "quality": {
+      "description": "exact: counted by the system. sampled: seen at regular points in time, so short peaks can be missing. estimated: calculated from incomplete data. unavailable: there is no value.",
+      "enum": ["exact", "sampled", "estimated", "unavailable"]
+    },
+    "unit": {
+      "description": "nanoseconds, bytes, bytes_per_second, count, cores, percent, ratio or nanoseconds_per_byte.",
+      "type": "string"
+    },
+    "group_position": {
+      "description": "Position in 'groups', starting at 0.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "collection": {
+      "description": "Several runs.",
+      "type": "object",
+      "required": ["schema_version", "runs"],
+      "properties": {
+        "schema_version": { "$ref": "#/$defs/schema_version" },
+        "statistics": { "$ref": "#/$defs/statistics" },
+        "runs": { "type": "array", "items": { "$ref": "#/$defs/run" } }
+      }
+    },
+    "comparison_only": {
+      "description": "A comparison without the runs it is made of.",
+      "type": "object",
+      "required": ["schema_version", "statistics"],
+      "properties": {
+        "schema_version": { "$ref": "#/$defs/schema_version" },
+        "statistics": { "$ref": "#/$defs/statistics" }
+      }
+    },
+    "run": {
+      "type": "object",
+      "required": [
+        "id", "group", "warmup", "label", "tags", "annotations", "started_at", "program", "args", "cwd", "env_names",
+        "backend", "interval_ns", "exit", "timed_out", "partial", "tool_version", "host", "metrics", "warnings"
+      ],
+      "properties": {
+        "schema_version": {
+          "description": "Only present if the run is the whole document.",
+          "$ref": "#/$defs/schema_version"
+        },
+        "id": { "$ref": "#/$defs/run_id" },
+        "group": {
+          "description": "Runs that were started together with --runs have the same number.",
+          "type": ["integer", "null"]
+        },
+        "warmup": { "description": "Warmup runs do not count for statistics.", "type": "boolean" },
+        "label": { "type": ["string", "null"] },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "annotations": { "type": "object", "additionalProperties": { "type": "string" } },
+        "started_at": {
+          "description": "UTC in the form of RFC 3339. Imported runs have local time without a zone.",
+          "type": "string"
+        },
+        "program": { "type": "string" },
+        "args": { "type": "array", "items": { "type": "string" } },
+        "cwd": { "type": ["string", "null"] },
+        "env_names": {
+          "description": "Names of variables that were set with --env. Their values are never stored.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "backend": { "description": "How the process tree was measured.", "type": "string" },
+        "interval_ns": { "description": "Requested sampling interval.", "type": "integer", "minimum": 0 },
+        "exit": {
+          "description": "Null for imported runs.",
+          "anyOf": [
+            { "type": "null" },
+            { "type": "object", "required": ["code"], "properties": { "code": { "type": "integer" } } },
+            { "type": "object", "required": ["signal"], "properties": { "signal": { "type": "integer" } } }
+          ]
+        },
+        "timed_out": { "type": "boolean" },
+        "partial": { "description": "The run was interrupted.", "type": "boolean" },
+        "tool_version": { "type": "string" },
+        "host": { "$ref": "#/$defs/host" },
+        "marks": {
+          "description": "Marked runs do not count for statistics unless asked for.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/mark" }
+        },
+        "config_repeat": {
+          "description": "Which of the identical runs in the store this one is, starting at 1.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "boot": { "$ref": "#/$defs/boot" },
+        "sizes": {
+          "description": "Declared inputs and outputs. Absent if there were none.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/path" }
+        },
+        "metrics": {
+          "description": "By metric id. The ids are explained in docs/metrics.md.",
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/metric" }
+        },
+        "warnings": { "type": "array", "items": { "type": "string" } },
+        "samples": {
+          "description": "Only with --samples.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/sample" }
+        }
+      }
+    },
+    "host": {
+      "type": "object",
+      "required": ["os", "kernel", "cpu_model", "cpus", "governor", "virtual_machine"],
+      "properties": {
+        "os": { "type": "string" },
+        "kernel": { "type": "string" },
+        "cpu_model": { "type": "string" },
+        "cpus": { "description": "Logical processors. 0 if not known.", "type": "integer", "minimum": 0 },
+        "governor": { "description": "Power setting.", "type": ["string", "null"] },
+        "virtual_machine": { "type": "boolean" }
+      }
+    },
+    "mark": {
+      "type": "object",
+      "required": ["mark", "reason", "marked_at"],
+      "properties": {
+        "mark": { "enum": ["faulty", "stale"] },
+        "reason": { "type": ["string", "null"] },
+        "marked_at": { "type": "string" }
+      }
+    },
+    "boot": {
+      "description": "Absent if it was not recorded.",
+      "type": "object",
+      "required": ["id", "source", "uptime_ns", "run", "repeat"],
+      "properties": {
+        "id": { "description": "Changes with every start of the system.", "type": ["string", "null"] },
+        "source": { "description": "Where the id comes from, or why it is null.", "type": "string" },
+        "uptime_ns": { "type": ["integer", "null"], "minimum": 0 },
+        "run": {
+          "description": "Number of the run among those of the same boot, starting at 1.",
+          "type": ["integer", "null"],
+          "minimum": 1
+        },
+        "repeat": {
+          "description": "Number of the run among those of the same boot with the same declared input, or with the same command if no input was declared. 1 means that files were probably not in memory yet.",
+          "type": ["integer", "null"],
+          "minimum": 1
+        }
+      }
+    },
+    "path": {
+      "type": "object",
+      "required": ["name", "role", "path", "before", "after"],
+      "properties": {
+        "name": { "type": "string" },
+        "role": { "enum": ["input", "output"] },
+        "path": { "type": "string" },
+        "before": { "$ref": "#/$defs/size" },
+        "after": { "$ref": "#/$defs/size" }
+      }
+    },
+    "size": {
+      "type": "object",
+      "required": [
+        "state", "kind", "logical_bytes", "allocated_bytes", "files", "directories", "links", "others", "shared_links",
+        "newest_mtime_ns", "errors", "changed", "scan_ns", "detail"
+      ],
+      "properties": {
+        "state": {
+          "description": "partial: some entries could not be read, so the size is too small.",
+          "enum": ["measured", "missing", "partial", "unreadable"]
+        },
+        "kind": { "enum": ["file", "directory", null] },
+        "logical_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "allocated_bytes": { "description": "Space on the drive.", "type": ["integer", "null"], "minimum": 0 },
+        "files": { "type": "integer", "minimum": 0 },
+        "directories": { "type": "integer", "minimum": 0 },
+        "links": { "description": "Symbolic links. They are not followed.", "type": "integer", "minimum": 0 },
+        "others": { "description": "Sockets, pipes and devices.", "type": "integer", "minimum": 0 },
+        "shared_links": {
+          "description": "Further names of files that were counted already.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "newest_mtime_ns": {
+          "description": "Nanoseconds since 1970. Needs 64-bit integers: a double loses the last digits.",
+          "type": ["integer", "null"]
+        },
+        "errors": { "type": "integer", "minimum": 0 },
+        "changed": { "description": "Entries that vanished during the scan.", "type": "integer", "minimum": 0 },
+        "scan_ns": { "type": "integer", "minimum": 0 },
+        "detail": { "description": "The first error.", "type": ["string", "null"] }
+      }
+    },
+    "metric": {
+      "type": "object",
+      "required": ["value", "unit", "quality"],
+      "properties": {
+        "value": { "type": ["number", "null"] },
+        "unit": { "$ref": "#/$defs/unit" },
+        "quality": { "$ref": "#/$defs/quality" },
+        "source": { "description": "Where the value comes from.", "type": "string" },
+        "reason": { "description": "Why there is no value.", "type": "string" }
+      },
+      "if": { "properties": { "quality": { "const": "unavailable" } } },
+      "then": { "required": ["reason"], "properties": { "value": { "type": "null" } } },
+      "else": { "required": ["source"], "properties": { "value": { "type": "number" } } }
+    },
+    "sample": {
+      "description": "Counters grow from the start of the run. The last four keys are only present in samples that read them.",
+      "type": "object",
+      "required": ["t_ns", "late_ns", "cpu_us", "mem_bytes", "tasks"],
+      "properties": {
+        "t_ns": { "type": "integer", "minimum": 0 },
+        "late_ns": { "description": "Delay behind the planned time.", "type": "integer", "minimum": 0 },
+        "cpu_us": { "type": "integer", "minimum": 0 },
+        "mem_bytes": { "type": "integer", "minimum": 0 },
+        "tasks": { "description": "Threads.", "type": "integer", "minimum": 0 },
+        "procs": { "type": "integer", "minimum": 0 },
+        "rss_bytes": { "type": "integer", "minimum": 0 },
+        "rchar": { "description": "Null if the system does not count it.", "type": ["integer", "null"], "minimum": 0 },
+        "wchar": { "description": "Null if the system does not count it.", "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "statistics": {
+      "description": "Groups of runs, and the comparison between them if there is a baseline.",
+      "type": "object",
+      "required": [
+        "selection", "grouped_by", "groups", "baseline", "min_effect_pct", "correction", "comparisons", "checks",
+        "excluded", "methods"
+      ],
+      "properties": {
+        "selection": { "description": "How the runs were selected.", "type": "string" },
+        "grouped_by": { "type": "array", "items": { "type": "string" } },
+        "groups": { "type": "array", "items": { "$ref": "#/$defs/group" } },
+        "baseline": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/group_position" }] },
+        "min_effect_pct": { "description": "Smallest change that counts.", "type": "number", "minimum": 0 },
+        "correction": { "enum": ["holm", "none"] },
+        "comparisons": { "type": "array", "items": { "$ref": "#/$defs/comparison" } },
+        "checks": {
+          "description": "Reasons to be careful with the results.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["group", "text"],
+            "properties": {
+              "group": {
+                "description": "Null if it is about all groups.",
+                "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/group_position" }]
+              },
+              "text": { "type": "string" }
+            }
+          }
+        },
+        "excluded": {
+          "description": "Selected runs that do not count for the statistics.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["run", "reason"],
+            "properties": { "run": { "$ref": "#/$defs/run_id" }, "reason": { "type": "string" } }
+          }
+        },
+        "methods": {
+          "description": "Paragraphs that describe how the numbers were made.",
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "group": {
+      "type": "object",
+      "required": ["names", "runs", "metrics"],
+      "properties": {
+        "names": {
+          "description": "One for each entry of 'grouped_by'.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "runs": { "type": "array", "items": { "$ref": "#/$defs/run_id" } },
+        "metrics": { "type": "object", "additionalProperties": { "$ref": "#/$defs/summary" } }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": [
+        "unit", "runs", "missing", "quality", "median", "interval", "mean", "sd", "min", "max", "outliers"
+      ],
+      "properties": {
+        "unit": { "$ref": "#/$defs/unit" },
+        "runs": { "description": "Runs with a value.", "type": "integer", "minimum": 0 },
+        "missing": { "description": "Runs without a value.", "type": "integer", "minimum": 0 },
+        "quality": { "description": "The worst among the runs.", "$ref": "#/$defs/quality" },
+        "median": { "type": ["number", "null"] },
+        "interval": { "description": "Bootstrap interval of the median.", "$ref": "#/$defs/interval" },
+        "mean": { "type": ["number", "null"] },
+        "sd": { "description": "Standard deviation. Null for a single run.", "type": ["number", "null"] },
+        "min": { "type": ["number", "null"] },
+        "max": { "type": ["number", "null"] },
+        "outliers": {
+          "description": "Runs with unusual values. They are part of the statistics.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/run_id" }
+        }
+      }
+    },
+    "comparison": {
+      "description": "One metric of one group against the baseline.",
+      "type": "object",
+      "required": [
+        "metric", "candidate", "median_baseline", "median", "change_pct", "change_interval_pct", "cliffs_delta",
+        "cliffs_delta_interval", "p", "p_corrected", "detectable_pct", "verdict"
+      ],
+      "properties": {
+        "metric": { "type": "string" },
+        "candidate": { "$ref": "#/$defs/group_position" },
+        "median_baseline": { "type": "number" },
+        "median": { "type": "number" },
+        "change_pct": { "description": "Null if the baseline is zero.", "type": ["number", "null"] },
+        "change_interval_pct": { "$ref": "#/$defs/interval" },
+        "cliffs_delta": {
+          "description": "-1 if every run is below every run of the baseline, 1 if every run is above.",
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        },
+        "cliffs_delta_interval": { "$ref": "#/$defs/interval" },
+        "p": { "description": "Two-sided Mann-Whitney U test.", "type": "number", "minimum": 0, "maximum": 1 },
+        "p_corrected": { "type": "number", "minimum": 0, "maximum": 1 },
+        "detectable_pct": {
+          "description": "About the smallest change these runs could show. Null if there are too few.",
+          "type": ["number", "null"],
+          "minimum": 0
+        },
+        "verdict": {
+          "description": "equal: every value is the same. inconclusive: no difference was shown, which does not mean that there is none.",
+          "enum": ["lower", "higher", "equal", "inconclusive"]
+        }
+      }
+    }
+  }
+}

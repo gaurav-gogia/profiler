@@ -181,6 +181,58 @@ Checked on 2026-12-29 with 30 pairs of runs in random order. Each pair ran the s
 
 No effect was found. The workload did not read the declared files, so this does not show what the scan does to a program that starts with cold caches.
 
+## Statistics
+
+| Method | Used for | Source |
+|---|---|---|
+| Median with a percentile bootstrap interval, 10,000 resamples, fixed seed | Every group of runs | Efron and Tibshirani, An Introduction to the Bootstrap, 1993 |
+| Ratio of medians, with an interval made the same way | Change in percent | Same |
+| Mann-Whitney U test, two-sided. Exact for small groups without ties, otherwise approximated | The p-value of a comparison | Mann and Whitney, 1947 |
+| Cliff's delta: from -1 (every run is below every run of the baseline) to 1 | Size of a difference without a unit | Cliff, Psychological Bulletin, 1993 |
+| Holm's correction over all tests of one command | Many comparisons at once | Holm, Scandinavian Journal of Statistics, 1979 |
+| 2.8 standard errors of the logarithm of the ratio | "These runs could show changes from about ..." | Bloom, Evaluation Review, 1995 |
+| Mann-Kendall test, from 8 runs, at p below 0.01 | Warning if values rise or fall from run to run | Mann, 1945; Kendall, Rank Correlation Methods, 1975 |
+| Values more than 1.5 interquartile ranges outside the quartiles | Warning about unusual runs. They stay in the statistics | Tukey, Exploratory Data Analysis, 1977 |
+
+A difference gets the verdict `lower` or `higher` if three things hold: the corrected p-value is below 0.05, the interval does not contain "no change", and the median changed by at least `--min-effect` (1 % by default). `equal` means that every single value is the same. Everything else is `inconclusive`, which does not mean that there is no difference.
+
+**Why a correction?** Each test has a chance of up to 5 % to find a difference that does not exist. With 20 tests, one false finding is likely. Holm's method keeps the chance of any false finding in the whole command at 5 %. The price is that every additional metric or configuration needs stronger evidence. Name the metrics that matter with `--metric` before you look at the results. `--correction none` judges every test on its own.
+
+**How many runs?** The smallest p-value depends only on the number of runs. With 5 runs on each side it is 0.008, which is enough for 6 tests. With 8 runs it is 0.00016, which is enough for more than 300. If the runs are too few for any verdict, `compare` says so.
+
+### How well it works
+
+Simulated on 2026-12-29 with a separate implementation of the same methods in Python: 5 to 20 runs, with bell-shaped, skewed and two-peaked values. Each case had 4000 experiments with 1000 resamples, and 2000 for the last question.
+
+| Question | Result |
+|---|---|
+| How often does the 95 % interval of the median contain the true median? | 93.0 to 93.6 % with 5 runs, about 92 % with 8, 93.4 to 94.0 % with 10 |
+| The same for the change between two groups | 95.6 to 97.0 % |
+| How often do identical configurations get a verdict? | At most 4.1 % of the experiments with Holm's correction. About 10 % with 5 configurations and no correction |
+| How often is a change of the "could show" size found? | Mostly 70 to 81 % of the experiments, 61 % in the worst case and 98 % in the best, for a single test |
+
+- The intervals are therefore slightly too narrow, and the "could show" size is only a rough guide. Both statements assume that the runs are independent, which a machine that slowly gets warmer violates.
+- The intervals are not corrected for many comparisons.
+- `tests/stats.rs` compares the methods with SciPy 1.16.1 on fixed data, and repeats a small version of the simulation.
+
+### Limits
+
+- Compare runs from one machine, one version of `highwater`, one backend and one interval. `compare` warns if they differ.
+- Runs of the baseline followed by runs of the candidate cannot tell a slower program from a machine that became slower. Alternate between them if you can.
+
+## Large stores
+
+Measured on 2026-12-29 on Windows 11 with 16 logical CPUs and a store of 10,000 runs:
+
+| Command | Time | Memory |
+|---|---|---|
+| `list` | 1.5 s | 85 MiB |
+| `export -f csv` | 2.1 s | 170 MiB |
+| `export -f json --by label`, 5 groups | 3.9 s | 280 MiB |
+| `export -f xlsx --by label`, 5 groups | 9.2 s | 1.1 GiB |
+
+Groups of more than 1000 runs are resampled less often, but at least 1000 times. A run never stores more than 131,072 samples: if a run is longer, the sampler keeps every second sample and halves its rate. A workbook contains at most 2000 points per time series unless `--samples-per-run` says otherwise. The smallest and the largest value of each stretch are kept, and the sheet `Checks` says that points were left out.
+
 ## Status of the accuracy goals
 
 | Goal | Status, on WSL2 and Windows 11 only |

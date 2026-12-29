@@ -9,6 +9,7 @@ pub mod import;
 pub mod metrics;
 pub mod platform;
 pub mod record;
+pub mod report;
 pub mod sizes;
 pub mod stats;
 pub mod store;
