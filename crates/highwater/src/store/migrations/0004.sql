@@ -1,4 +1,4 @@
--- Released with highwater 0.4.0. Never edit a released migration: add the next one.
+-- Released with highwater 0.2.0. Never edit a released migration: add the next one.
 
 -- One row per run whose processes were recorded, even if none was found.
 CREATE TABLE process_lists (

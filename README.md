@@ -14,6 +14,7 @@ Windows. macOS support is [experimental](#platforms).
 [Compare variants](#compare-variants) ·
 [Experiments](#run-an-experiment) ·
 [Input and output sizes](#measure-input-and-output-sizes) ·
+[Processes](#see-what-each-process-did) ·
 [Share the results](#share-the-results) ·
 [Keep results clean](#keep-results-clean) · [Accuracy](#accuracy) ·
 [Documentation](#documentation)
@@ -22,40 +23,16 @@ Windows. macOS support is [experimental](#platforms).
 
 ---
 
-```console
-$ highwater run -- gcc -O1 -c sqlite3.c
+<p align="center">
+  <img src="assets/demo.gif" width="812" alt="A terminal session. highwater measures gcc and shows its CPU time and memory live, then as a table in which every value has a quality, with a line for each process. A benchmark file then compares three levels of zstd in time and size, and a report shows the result as charts.">
+</p>
 
- highwater  gcc -O1 -c sqlite3.c
- run #1 · first of this command since boot
- ✔ exit 0 · backend cgroup · interval 10.00 ms (achieved 10.01 ms)
-
- Metric                          Value  Quality        Source
- Wall time                    20.665 s  ● exact        monotonic clock
- CPU time                     20.680 s  ● exact        cpu.stat
- CPU user                     19.957 s  ○ estimated    cpu.stat
- CPU system                  723.26 ms  ○ estimated    cpu.stat
- CPU average                1.00 cores  ● exact        CPU time / wall time
- CPU peak                   1.12 cores  ◐ sampled      cpu.stat, 100 ms windows
- Memory peak, charged       327.26 MiB  ● exact        memory.peak
- RSS peak, tree             344.73 MiB  ◐ sampled      /proc statm
- RSS average, tree          229.61 MiB  ◐ sampled      /proc statm
- RSS peak, largest process  341.73 MiB  ● exact        ru_maxrss
- Threads peak                        2  ● exact        pids.peak
- Processes peak                      2  ◐ sampled      cgroup.procs
- Read, syscalls              14.58 MiB  ● exact        /proc io
- Written, syscalls            5.31 MiB  ● exact        /proc io
- Read, storage                1.22 MiB  ● exact        /proc io
- Written, storage             5.31 MiB  ● exact        /proc io
-
- CPU ▇██████████████████████████████   RSS ▂▂▃▃▄▄▄▅▅▅▅▅▅▅▆▆▆▆▆▆▇▇▇▇███████▄
-
- profiler used 0.86 % of one core · 3 missed ticks · -v shows all metrics
-```
+<p align="center"><sub>A real session in WSL2. Waiting times are shortened.</sub></p>
 
 ## Why highwater
 
 `gcc` is a small program that starts a large one. A profiler that watches only
-the process you launched misses almost all of the work above. One that only
+the process you launched misses almost all of its work. One that only
 takes samples misses whatever happens between them.
 
 - **The whole process tree.** Children, grandchildren and orphaned processes all
@@ -74,7 +51,24 @@ takes samples misses whatever happens between them.
 
 ## Install
 
-You need Rust 1.89 or later and a C compiler, which builds the bundled SQLite.
+**Download a program** from the
+[latest release](https://github.com/gaurav-gogia/profiler/releases/latest). It is
+a single file that needs no installation:
+
+| System              | File                                |
+| ------------------- | ----------------------------------- |
+| Linux x64           | `highwater_<version>_linux_x64`     |
+| Windows x64         | `highwater_<version>_windows_x64.exe` |
+| macOS Apple silicon | `highwater_<version>_macos_arm64`   |
+| macOS Intel         | `highwater_<version>_macos_x64`     |
+
+`SHA256SUMS` in the same place has the checksums. Rename the file to `highwater`,
+or `highwater.exe` on Windows, and put it in a folder of your `PATH`. On Linux and
+macOS, make it executable with `chmod +x highwater`. The programs are not signed,
+so Windows and macOS may warn about them or block them.
+
+**Or build it yourself.** You need Rust 1.89 or later and a C compiler, which
+builds the bundled SQLite.
 
 ```sh
 git clone https://github.com/gaurav-gogia/profiler
@@ -361,6 +355,9 @@ highwater mark stale --program dues --until 2026-12-01 --dry-run    # look first
 highwater mark clear 41
 ```
 
+`tag` and `annotate` work the same way, for example
+`highwater tag --program xz --add paper`.
+
 **See what you have.** This counts identical runs, which have the same program,
 arguments and directory:
 
@@ -390,6 +387,44 @@ Comparisons say if runs of the same series were deleted. To leave runs out of th
 statistics, use `mark` instead.
 
 ## Reading the report
+
+```console
+$ highwater run -- gcc -O1 -c sqlite3.c
+
+ highwater  gcc -O1 -c sqlite3.c
+ run #1 · first of this command since boot
+ ✔ exit 0 · backend cgroup · interval 10.00 ms (achieved 10.00 ms)
+
+ Metric                          Value  Quality        Source
+ Wall time                    11.841 s  ● exact        monotonic clock
+ CPU time                     11.986 s  ● exact        cpu.stat
+ CPU user                     11.490 s  ○ estimated    cpu.stat
+ CPU system                  495.85 ms  ○ estimated    cpu.stat
+ CPU average                1.01 cores  ● exact        CPU time / wall time
+ CPU peak                   1.07 cores  ◐ sampled      cpu.stat, 100 ms windows
+ Memory peak, charged       325.26 MiB  ● exact        memory.peak
+ RSS peak, tree             344.79 MiB  ◐ sampled      /proc statm
+ RSS average, tree          250.35 MiB  ◐ sampled      /proc statm
+ RSS peak, largest process  341.91 MiB  ● exact        ru_maxrss
+ Threads peak                        2  ● exact        pids.peak
+ Processes peak                      2  ◐ sampled      cgroup.procs
+ Read, syscalls              14.58 MiB  ● exact        /proc io
+ Written, syscalls            5.31 MiB  ● exact        /proc io
+ Read, storage               88.00 KiB  ● exact        /proc io
+ Written, storage             5.31 MiB  ● exact        /proc io
+
+ Processes         Count        CPU   Share  Largest RSS       Read   Written
+ cc1                   1   11.690 s  97.5 %   341.94 MiB  10.38 MiB  3.93 MiB
+ as                    1  200.00 ms   1.7 %    28.15 MiB   4.14 MiB       0 B
+ gcc                   1       0 ns   0.0 %     2.85 MiB        n/a       n/a
+ (not attributed)      -   95.96 ms   0.8 %            -          -         -
+ These values are sampled: whatever a process did after the last look at it is missing, so 0 can
+ also mean too little to see.
+
+ CPU ▇█████████████████████████████████▇█████   RSS ▂▂▃▄▄▄▅▅▅▅▅▅▅▆▆▆▆▆▆▆▆▆▇▇▇▇▇▇▇▇███████████▂
+
+ profiler used 0.82 % of one core · 0 missed ticks · -v shows all metrics
+```
 
 | Label           | Meaning                                                    |
 | --------------- | ---------------------------------------------------------- |
@@ -430,7 +465,7 @@ defines every value.
 | Storage IO              | Exact                                                      | Not available                       | Estimated                                              |
 | Single processes        | Sampled                                                    | Exact                               | Sampled                                                |
 | Context switches        | Exact                                                      | Not available                       | Exact                                                  |
-| Tested on               | Ubuntu 24.04 and Fedora 40, in virtual machines            | Windows 11, build 26300             | GitHub Actions only                                    |
+| Tested on               | Ubuntu 24.04 in WSL2, version 0.1.0 also in other virtual machines | Windows 11, build 26300             | GitHub Actions only                                    |
 
 Values with the same name can differ in detail between systems, so compare runs
 from one system only.
@@ -468,6 +503,8 @@ open questions.
   an interval
 - [SQL](docs/sql.md): how to read the store from Python, R or `sqlite3`
 - [Changelog](CHANGELOG.md): what changed in each version
+- [Release notes for 0.2.0](docs/releases/v0.2.0.md): the short version, and what
+  to know before you upgrade
 - [Moving from profiler.py](docs/migration-from-python.md): what changed since
   the Python script that `highwater` replaced, and how to import old workbooks
 

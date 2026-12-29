@@ -307,16 +307,18 @@ This section is about groups that are compared as a whole. Simulated on 2026-12-
 
 ## Large stores
 
-Measured on 2026-12-29 on Windows 11 with 16 logical CPUs and a store of 10,000 runs:
+Measured on 2026-12-30 with version 0.2.0 on Windows 11 with 16 logical CPUs and a store of 10,000 runs. Each value is the median of 3 runs:
 
 | Command | Time | Memory |
 |---|---|---|
-| `list` | 1.5 s | 85 MiB |
-| `export -f csv` | 2.1 s | 170 MiB |
-| `export -f json --by label`, 5 groups | 3.9 s | 280 MiB |
-| `export -f xlsx --by label`, 5 groups | 9.2 s | 1.1 GiB |
+| `list` | 1.8 s | 88 MiB |
+| `export -f csv` | 2.6 s | 159 MiB |
+| `export -f json --by label`, 5 groups | 4.2 s | 219 MiB |
+| `export -f xlsx --by label`, 5 groups | 10.8 s | 939 MiB |
+| `report --by label`, 5 groups | 4.2 s | 94 MiB |
+| `report --by command`, 500 groups | 9.9 s | 103 MiB |
 
-A report for the same runs takes 9 to 20 s and has 2 to 4 MB. Its tables show at most 1000 rows and say so.
+Both reports have about 2.4 MB. Their tables show at most 1000 rows and say so.
 
 Groups of more than 1000 runs are resampled less often, but at least 1000 times. A run never stores more than 131,072 samples: if a run is longer, the sampler keeps every second sample and halves its rate. A workbook contains at most 2000 points per time series unless `--samples-per-run` says otherwise. The smallest and the largest value of each stretch are kept, and the sheet `Checks` says that points were left out.
 
@@ -329,7 +331,7 @@ Groups of more than 1000 runs are resampled less often, but at least 1000 times.
 | Profiler CPU below 1 % of one core at 10 ms | Met for one process on WSL2: 0.4 % over 1.3 s, 0.96 % over 3 s in an earlier test. Exceeded on short runs and trees, for example 2.06 % for 29 processes over 0.13 s, and 2.1 % for 16 processes over 0.19 s on Windows |
 | Runtime inflation below 1 % | Unresolved, needs a quiet native Linux machine |
 
-All 85 Linux tests also passed on 2026-12-24 in two Hyper-V virtual machines outside WSL2: Ubuntu 24.04 with kernel 7.0 and Fedora 40 with kernel 6.14. Physical Linux machines are still untested.
+All 85 Linux tests of version 0.1.0 also passed on 2026-12-24 in two Hyper-V virtual machines outside WSL2: Ubuntu 24.04 with kernel 7.0 and Fedora 40 with kernel 6.14. Physical Linux machines are still untested.
 
 ## Choosing an interval
 

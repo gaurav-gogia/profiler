@@ -89,13 +89,12 @@ Every run stores what each of its processes used, unless it was started with `--
 - **A sampled 0 can mean "too little to see".** An assembler that writes its whole output just before it exits can show 0 bytes written.
 - **On Linux, a process that waited for a child has no bytes of its own.** The kernel then adds those of the child to it, and they cannot be told apart. Shells and `make` therefore show `n/a`.
 - At most 16,384 processes of a run are listed. The others are counted, and their usage is part of all totals.
-- Runs of versions before 0.4.0 have no list. Reports say "not recorded".
+- Runs of version 0.1.0 have no list. Reports say "not recorded".
 
 ## What to watch out for
 
 - **Space on the disk can still change after the run.** Some file systems decide late where to store data, and `highwater` does not force them, because that would disturb the next run.
 - **Scanning a large folder takes time.** With 50,000 to 100,000 small files a scan took about 50 µs per file on Windows and 2.4 µs in WSL2. It also brings names and sizes, but not contents, of the files into memory.
-
 - **Memory charged is not RSS.** On Linux it includes page cache and kernel memory. On Windows it is committed memory, which includes pages the program never touched.
 - **Summed RSS counts shared pages once per process.** For many processes of the same program it is clearly higher than the memory really used.
 - **`rss.process_peak` on Linux has a floor of about 2 MiB,** the size of the helper process that starts the program. For smaller programs the sampled value is shown.
