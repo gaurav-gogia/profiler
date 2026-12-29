@@ -1,13 +1,11 @@
-use super::measure::{Job, lossy};
+use super::measure::{Job, check_boot, lossy, terminal_is_free};
 use super::{Failure, INTERNAL, NOT_FOUND, Output, USAGE};
-use crate::boot;
-use crate::engine::RunConfig;
+use crate::engine::{DEFAULT_INTERVAL_NS, RunConfig, check_interval};
 use crate::export::{self, json};
 use crate::host;
 use crate::platform::{BackendChoice, OrphanPolicy};
 use crate::record::RunRecord;
 use crate::sizes::{self, Argument};
-use crate::store::Store;
 use crate::ui::report::Report;
 use crate::ui::units::parse_duration;
 use crate::ui::{overview, theme};
@@ -118,8 +116,6 @@ pub struct RunArgs {
     command: Vec<OsString>,
 }
 
-const DEFAULT_INTERVAL: u64 = 10_000_000;
-
 #[derive(Clone, Copy)]
 enum Interval {
     Auto,
@@ -137,11 +133,7 @@ fn interval(s: &str) -> Result<Interval, String> {
     if s == "auto" {
         return Ok(Interval::Auto);
     }
-    match parse_duration(s)? {
-        n if n < 1_000_000 => Err("the shortest supported interval is 1ms".into()),
-        n if n > 60_000_000_000 => Err("the longest supported interval is 60s".into()),
-        n => Ok(Interval::Fixed(n)),
-    }
+    check_interval(parse_duration(s)?).map(Interval::Fixed)
 }
 
 fn key_value(s: &str) -> Result<(OsString, OsString), String> {
@@ -191,7 +183,10 @@ fn job(args: &RunArgs, interval_ns: u64, output: &Output) -> Result<Job, Failure
     })?;
     Ok(Job {
         program: program.clone(),
-        args: rest.iter().map(|a| sizes::expand(a, &paths)).collect(),
+        args: {
+            let names = sizes::replacements(&paths);
+            rest.iter().map(|a| sizes::expand(a, &names)).collect()
+        },
         cwd: args.cwd.clone(),
         env: args.env.clone(),
         env_clear: args.env_clear,
@@ -209,28 +204,6 @@ fn job(args: &RunArgs, interval_ns: u64, output: &Output) -> Result<Job, Failure
         keep_samples: !args.no_samples,
         live: wants_live(args, output).then_some(output.glyphs),
     })
-}
-
-/// Warns if files that the program reads may still be in memory from an earlier run.
-fn check_boot(args: &RunArgs, job: &Job, store: &Store) -> Result<Option<String>, Failure> {
-    let refuse = |message: String| Failure {
-        message,
-        hint: Some("reboot first, or leave out --require-fresh-boot".into()),
-        code: INTERNAL,
-    };
-    let boot = boot::detect();
-    let Some(id) = &boot.id else {
-        let unknown = format!("cannot tell whether the machine was rebooted: {}", boot.source);
-        return if args.require_fresh_boot { Err(refuse(unknown)) } else { Ok(None) };
-    };
-    let rest: Vec<String> = job.args.iter().map(|a| lossy(a)).collect();
-    let (program, key, dir) = (lossy(&job.program), job.input_key(), job.directory());
-    let Some(earlier) = store.previous_in_boot(id, key.as_deref(), &program, &rest, dir.as_deref())? else {
-        return Ok(None);
-    };
-    let what = if key.is_some() { "on the same input" } else { "of the same command" };
-    let warning = format!("not rebooted since run #{earlier} {what}; file caches may be warm");
-    if args.require_fresh_boot { Err(refuse(warning)) } else { Ok(Some(warning)) }
 }
 
 pub fn run(args: RunArgs, output: &Output) -> Result<i32, Failure> {
@@ -256,13 +229,14 @@ pub fn run(args: RunArgs, output: &Output) -> Result<i32, Failure> {
                     theme::NOTE
                 ));
             }
-            known.unwrap_or(DEFAULT_INTERVAL)
+            known.unwrap_or(DEFAULT_INTERVAL_NS)
         }
     };
     let job = job(&args, interval_ns, output)?;
     // Once per series: its later runs are repeats on purpose. Before the prepare command, so
     // that a refusal changes nothing.
-    let mut boot_warning = store.as_ref().map(|s| check_boot(&args, &job, s)).transpose()?.flatten();
+    let check = |s| check_boot(std::slice::from_ref(&job), s, args.require_fresh_boot);
+    let mut boot_warning = store.as_ref().map(check).transpose()?.flatten();
     if let Some(warning) = &boot_warning {
         output.note(warning);
     }
@@ -338,14 +312,10 @@ pub fn run(args: RunArgs, output: &Output) -> Result<i32, Failure> {
     Ok(code)
 }
 
-/// The live view must not mix with what the program prints.
 fn wants_live(args: &RunArgs, output: &Output) -> bool {
-    let tty = std::io::stderr().is_terminal();
-    let inherits = |path: &Path| path == Path::new("inherit");
-    let shares = (inherits(&args.stdout) && std::io::stdout().is_terminal()) || (inherits(&args.stderr) && tty);
     match args.live {
-        LiveMode::On => tty,
+        LiveMode::On => std::io::stderr().is_terminal(),
         LiveMode::Off => false,
-        LiveMode::Auto => tty && !shares && !output.quiet,
+        LiveMode::Auto => !output.quiet && terminal_is_free(&args.stdout, &args.stderr),
     }
 }

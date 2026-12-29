@@ -2,6 +2,7 @@
 pub mod boot;
 pub mod cli;
 pub mod engine;
+pub mod experiment;
 pub mod export;
 pub mod group;
 pub mod host;

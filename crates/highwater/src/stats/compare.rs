@@ -1,7 +1,8 @@
 //! Deciding whether sets of runs differ.
-use super::across::{deviation, median, middle_95, resampled_ratios};
+use super::across::{deviation, median, middle_95, resampled_medians, resampled_ratios};
 use super::effect::{Delta, cliffs_delta};
 use super::multi::holm;
+use super::paired;
 
 pub const SIGNIFICANCE: f64 = 0.05;
 /// Distance between no change and a change that is found 80 % of the time at the 5 % level, in
@@ -50,12 +51,15 @@ impl Verdict {
 pub struct Evidence {
     pub median_a: f64,
     pub median_b: f64,
-    /// Change of the median in percent. `None` unless the baseline is positive.
+    /// Whether the two sides were compared round by round.
+    pub paired: bool,
+    /// Change of the median in percent, or the median change of all rounds. `None` unless the
+    /// baseline is positive.
     pub change: Option<f64>,
     /// Bootstrap 95 % confidence interval of the change in percent, for this test alone.
     pub ci: Option<(f64, f64)>,
     pub delta: Delta,
-    /// Two-sided Mann-Whitney U test, for this test alone.
+    /// Two-sided Mann-Whitney U test, or signed-rank test of the rounds, for this test alone.
     pub p: f64,
     /// About the smallest change in percent that these runs would show in 4 of 5 attempts. `None`
     /// if they are too few to show any, or if there is no ratio.
@@ -64,37 +68,85 @@ pub struct Evidence {
     pub constant: bool,
     /// The smallest p-value that this many runs can give.
     smallest_p: f64,
+    /// Below zero if the values got smaller.
+    shift: f64,
+}
+
+fn percent(ratio: f64) -> f64 {
+    (ratio - 1.0) * 100.0
+}
+
+/// The interval of the change and the detectable change, both in percent.
+fn from_ratios(ratios: &[f64], smallest_p: f64) -> (Option<(f64, f64)>, Option<f64>) {
+    let ci = (!ratios.is_empty()).then(|| {
+        let (lo, hi) = middle_95(ratios);
+        (percent(lo), percent(hi))
+    });
+    let has_logarithm = ratios.first().is_some_and(|smallest| *smallest > 0.0);
+    let detectable = (has_logarithm && smallest_p < SIGNIFICANCE).then(|| {
+        let logarithms: Vec<f64> = ratios.iter().map(|r| r.ln()).collect();
+        percent((DETECTABLE_ERRORS * deviation(&logarithms)).exp())
+    });
+    (ci, detectable)
 }
 
 impl Evidence {
     /// Compares `b` with the baseline `a`. `None` if a side is empty.
     pub fn new(a: &[f64], b: &[f64]) -> Option<Evidence> {
         let (median_a, median_b) = (median(a)?, median(b)?);
-        let percent = |ratio: f64| (ratio - 1.0) * 100.0;
         // A ratio to a negative or missing size would point in the wrong direction.
         let change = (median_a > 0.0).then(|| percent(median_b / median_a));
         let ratios =
             if a.len() > 1 && b.len() > 1 && a.iter().all(|v| *v > 0.0) { resampled_ratios(a, b) } else { Vec::new() };
-        let ci = (!ratios.is_empty()).then(|| {
-            let (lo, hi) = middle_95(&ratios);
-            (percent(lo), percent(hi))
-        });
         let smallest_p = smallest_p(a.len(), b.len());
-        let has_logarithm = ratios.first().is_some_and(|smallest| *smallest > 0.0);
-        let detectable = (has_logarithm && smallest_p < SIGNIFICANCE).then(|| {
-            let logarithms: Vec<f64> = ratios.iter().map(|r| r.ln()).collect();
-            percent((DETECTABLE_ERRORS * deviation(&logarithms)).exp())
-        });
+        let (ci, detectable) = from_ratios(&ratios, smallest_p);
         Some(Evidence {
             median_a,
             median_b,
+            paired: false,
             change,
             ci,
-            delta: cliffs_delta(a, b)?,
+            delta: cliffs_delta(a, b, false)?,
             p: mann_whitney(a, b),
             detectable,
             constant: a.iter().chain(b).all(|v| *v == a[0]),
             smallest_p,
+            shift: median_b - median_a,
+        })
+    }
+
+    /// Compares `b[i]` with `a[i]`, which were measured in the same round. `None` if there is no
+    /// round, or if a side misses one.
+    pub fn paired(a: &[f64], b: &[f64]) -> Option<Evidence> {
+        if a.len() != b.len() {
+            return None;
+        }
+        let (median_a, median_b) = (median(a)?, median(b)?);
+        let rounds = || a.iter().zip(b);
+        let ratios: Vec<f64> =
+            if a.iter().all(|v| *v > 0.0) { rounds().map(|(a, b)| b / a).collect() } else { Vec::new() };
+        // Logarithms weigh half as long like twice as long.
+        let has_logarithms = !ratios.is_empty() && ratios.iter().all(|r| *r > 0.0);
+        let differences: Vec<f64> = if has_logarithms {
+            ratios.iter().map(|r| r.ln()).collect()
+        } else {
+            rounds().map(|(a, b)| b - a).collect()
+        };
+        let smallest_p = paired::smallest_p(a.len());
+        let resampled = if ratios.len() > 1 { resampled_medians(&ratios) } else { Vec::new() };
+        let (ci, detectable) = from_ratios(&resampled, smallest_p);
+        Some(Evidence {
+            median_a,
+            median_b,
+            paired: true,
+            change: median(&ratios).map(percent),
+            ci,
+            delta: cliffs_delta(a, b, true)?,
+            p: paired::signed_rank(&differences),
+            detectable,
+            constant: a.iter().chain(b).all(|v| *v == a[0]),
+            smallest_p,
+            shift: median(&differences)?,
         })
     }
 }
@@ -128,9 +180,9 @@ pub fn judge(evidence: Vec<Evidence>, min_effect: f64, correction: Correction) -
         let clear = p_corrected < SIGNIFICANCE && e.ci.is_none_or(|(lo, hi)| lo > 0.0 || hi < 0.0);
         let verdict = if e.constant {
             Verdict::Equal
-        } else if !clear || e.change.is_some_and(|c| c.abs() < min_effect) || e.median_a == e.median_b {
+        } else if !clear || e.change.is_some_and(|c| c.abs() < min_effect) || e.shift == 0.0 {
             Verdict::Inconclusive
-        } else if e.median_b < e.median_a {
+        } else if e.shift < 0.0 {
             Verdict::Lower
         } else {
             Verdict::Higher
@@ -282,6 +334,33 @@ mod tests {
         let (a, b): (Vec<_>, Vec<_>) = (0..8).map(|i| (-800.0 - f64::from(i), -400.0 - f64::from(i))).unzip();
         let c = compare(&a, &b, 1.0);
         assert_eq!((c.evidence.change, c.evidence.ci, c.verdict), (None, None, Verdict::Higher));
+    }
+
+    #[test]
+    fn rounds_hide_what_changes_for_both_sides() {
+        // The machine gets a lot slower over time, and one side is always 2 % faster.
+        let a: Vec<f64> = (0..10).map(|i| 100.0 + f64::from(i) * 10.0).collect();
+        let b: Vec<f64> = a.iter().enumerate().map(|(i, v)| v * (0.98 + 0.0001 * i as f64)).collect();
+        let one = |e| judge(vec![e], 1.0, Correction::Holm).remove(0);
+        let (apart, together) = (one(Evidence::new(&a, &b).unwrap()), one(Evidence::paired(&a, &b).unwrap()));
+        assert_eq!((apart.verdict, together.verdict), (Verdict::Inconclusive, Verdict::Lower));
+        let e = together.evidence;
+        assert!((e.change.unwrap() + 1.95).abs() < 0.01 && e.p == 2.0 / 1024.0, "{e:?}");
+        assert!(e.detectable.unwrap() < apart.evidence.detectable.unwrap() / 5.0);
+
+        assert_eq!(Evidence::paired(&a, &b[1..]), None);
+        assert_eq!(Evidence::paired(&[], &[]), None);
+        assert_eq!(one(Evidence::paired(&[5.0; 6], &[5.0; 6]).unwrap()).verdict, Verdict::Equal);
+        assert_eq!(one(Evidence::paired(&a, &a).unwrap()).verdict, Verdict::Inconclusive);
+        // From nothing to something has no ratio, but is still a change.
+        let grown = one(Evidence::paired(&[0.0; 8], &b[..8]).unwrap());
+        assert_eq!((grown.evidence.change, grown.evidence.ci, grown.verdict), (None, None, Verdict::Higher));
+        // Down to nothing has a ratio, but no logarithm.
+        let gone = one(Evidence::paired(&a, &[0.0; 10]).unwrap());
+        assert_eq!(
+            (gone.evidence.change, gone.evidence.detectable, gone.verdict),
+            (Some(-100.0), None, Verdict::Lower)
+        );
     }
 
     #[test]

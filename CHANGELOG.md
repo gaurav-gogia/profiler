@@ -11,6 +11,9 @@
 
 ### Added
 
+- `bench` runs an experiment from a benchmark file: every combination of the listed values, in alternating or random order, with a cleanup command before each run. It continues after a failure, Ctrl-C or a reboot, and `--dry-run` shows the plan. See [docs/benchmarking.md](docs/benchmarking.md).
+- Runs of an experiment are compared round by round, which finds smaller differences on a machine whose speed varies. A warning says so if that is not possible. See [docs/methodology.md](docs/methodology.md#comparing-round-by-round).
+- `--experiment` and `--factor` select runs of experiments, and `--by factor:NAME` groups them. They work with every command that has filters.
 - `run --input` and `run --output` measure the size of files and folders before and after each run. Reports, `compare` and exports get output growth, ratio to the input, input per second, CPU time per input and more. See [docs/metrics.md](docs/metrics.md#sizes-of-inputs-and-outputs).
 - `{NAME}` in the arguments of the program stands for a declared path. Without `--input` or `--output`, arguments never change.
 - If inputs are declared, the reboot warning also covers other commands that read the same data.
@@ -40,6 +43,7 @@
 - `compare` also warns if the runs were measured by different versions of `highwater`.
 - The directory given with `--cwd` is stored as an absolute path.
 - CSV files and workbooks have the new columns `marks`, `config_repeat`, `boot_run` and `boot_repeat` at the end. JSON has the new keys `marks`, `config_repeat` and `boot`.
+- If the selected runs belong to an experiment, CSV files and workbooks also have `experiment`, `experiment_name`, `position`, `block` and one column per matrix key. JSON has `experiment` and `factors`.
 
 ## 0.1.0
 

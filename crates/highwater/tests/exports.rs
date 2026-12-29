@@ -82,7 +82,8 @@ fn every_json_document_follows_the_schema() {
 fn several_candidates_are_compared_in_one_command() {
     let lab = two_configurations();
     lab.run(&["-q", "-n", "6", "-l", "same"], &["sleep", "20"]);
-    let options = ["--metric", "time.wall", "--min-effect", "30"];
+    // On a busy machine, equal runs of 20 ms were seen to differ by 39 %.
+    let options = ["--metric", "time.wall", "--min-effect", "90"];
     let text = lab.call(&[&["compare", "short", "long", "same"][..], &options].concat());
     assert!(text.contains("short (5 runs) is the baseline for long (6 runs), same (6 runs)"), "{text}");
     let row = |name: &str| text.lines().find(|l| l.trim_start().starts_with(&format!("{name}  "))).unwrap();
@@ -217,6 +218,61 @@ fn workbook_csv_and_json_say_the_same() {
     assert_eq!(sizes.len(), 1 + 7 * 2);
     assert_eq!(sizes[1][at(&texts(&sizes[0]), "logical_bytes")], Data::Float(5000.0));
     assert!(cells(&book, "Methods").concat().iter().any(|c| c.to_string().contains("Mann-Whitney")));
+}
+
+#[test]
+fn experiments_say_the_same_in_every_format() {
+    let lab = Lab::new();
+    let file = format!(
+        "version = 1\n[experiment]\nname = 'waits'\nruns = 6\norder = 'random'\nseed = 9007199254740993\n\
+         [matrix]\nms = [5, 60]\nfile = ['/home/hunter2/a']\n[command]\nrun = ['{}', 'sleep', '{{ms}}']\n",
+        common::binary("hw-workloads").display()
+    );
+    std::fs::write(lab.path("waits.toml"), file).unwrap();
+    lab.call(&["bench", "waits.toml", "-q"]);
+    lab.run(&["-l", "alone"], &["exit", "0"]);
+    let options = ["--experiment", "waits", "--by", "factor:ms", "--baseline", "5", "--metric", "time.wall"];
+    let json = lab.json(&options);
+    let validator = jsonschema::validator_for(&strict_schema(&lab)).unwrap();
+    assert_valid(&validator, &json);
+    let comparison = &json["statistics"]["comparisons"][0];
+    assert_eq!((&comparison["paired"], &comparison["verdict"]), (&json!(true), &json!("higher")));
+    assert_eq!(comparison["p"], 2.0 / 64.0);
+    assert_eq!(json["runs"][0]["experiment"]["seed"], "9007199254740993");
+    let methods = json["statistics"]["methods"].to_string();
+    assert!(methods.contains("signed-rank") && methods.contains("the seed 9007199254740993"), "{methods}");
+
+    lab.call(&[&["export", "-f", "xlsx", "-o", "out.xlsx"][..], &options].concat());
+    let sheet = cells(&lab.path("out.xlsx"), "Runs");
+    let header = texts(&sheet[0]);
+    let (csv_header, csv) = csv_rows(&lab, &["--experiment", "waits"]);
+    let (long_header, long) = csv_rows(&lab, &["--experiment", "waits", "--table", "metrics"]);
+    for (i, run) in json["runs"].as_array().unwrap().iter().enumerate() {
+        let (place, id) = (&run["experiment"], run["id"].to_string());
+        for (column, expected) in [
+            ("experiment", place["id"].to_string()),
+            ("position", place["position"].to_string()),
+            ("block", place["block"].to_string()),
+            ("experiment_name", "waits".to_string()),
+            ("factor.ms", run["factors"]["ms"].as_str().unwrap().to_string()),
+            ("factor.file", "/home/hunter2/a".to_string()),
+        ] {
+            assert_eq!(sheet[i + 1][at(&header, column)].to_string(), expected, "{column}");
+            assert_eq!(csv[i][at(&csv_header, column)], expected, "{column}");
+            let of_run = long.iter().find(|r| r[at(&long_header, "run")] == id).unwrap();
+            assert_eq!(of_run[at(&long_header, column)], expected, "{column}");
+        }
+    }
+    let summary = cells(&lab.path("out.xlsx"), "Summary");
+    let column = at(&texts(&summary[0]), "paired");
+    assert!(summary.iter().any(|r| r[column] == Data::String("true".into())));
+
+    let redacted = lab.call(&["export", "-f", "json", "--redact", "--by", "factor:file"]);
+    assert!(!redacted.contains("hunter2") && redacted.contains("\"file\": \"a\""), "{redacted}");
+    // A run on its own belongs to no experiment.
+    let alone = &lab.json(&["alone"])["runs"][0];
+    assert!(alone.get("experiment").is_none() && alone.get("factors").is_none());
+    assert!(!csv_rows(&lab, &["alone"]).0.contains(&"experiment".to_string()));
 }
 
 /// Integers and floats are the same number type in a workbook.

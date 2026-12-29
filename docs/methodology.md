@@ -188,6 +188,8 @@ No effect was found. The workload did not read the declared files, so this does 
 | Median with a percentile bootstrap interval, 10,000 resamples, fixed seed | Every group of runs | Efron and Tibshirani, An Introduction to the Bootstrap, 1993 |
 | Ratio of medians, with an interval made the same way | Change in percent | Same |
 | Mann-Whitney U test, two-sided. Exact for small groups without ties, otherwise approximated | The p-value of a comparison | Mann and Whitney, 1947 |
+| Median of the ratios within each round, with a percentile bootstrap interval over the rounds | Change in percent, for runs of one experiment | Box, Hunter and Hunter, Statistics for Experimenters, 2005, for the use of blocks |
+| Wilcoxon signed-rank test, two-sided. Exact for up to 200 rounds, also with ties | The p-value of such a comparison | Wilcoxon, Individual comparisons by ranking methods, 1945 |
 | Cliff's delta: from -1 (every run is below every run of the baseline) to 1 | Size of a difference without a unit | Cliff, Psychological Bulletin, 1993 |
 | Holm's correction over all tests of one command | Many comparisons at once | Holm, Scandinavian Journal of Statistics, 1979 |
 | 2.8 standard errors of the logarithm of the ratio | "These runs could show changes from about ..." | Bloom, Evaluation Review, 1995 |
@@ -200,9 +202,31 @@ A difference gets the verdict `lower` or `higher` if three things hold: the corr
 
 **How many runs?** The smallest p-value depends only on the number of runs. With 5 runs on each side it is 0.008, which is enough for 6 tests. With 8 runs it is 0.00016, which is enough for more than 300. If the runs are too few for any verdict, `compare` says so.
 
+### Comparing round by round
+
+`highwater bench` runs every configuration once per round, unless the order is `sequential`. Two configurations are then compared within each round: the change is the median of these ratios, and the test is the Wilcoxon signed-rank test of their logarithms. If a value is zero or negative, the test uses the differences instead. What slows down the whole machine for a while hits both sides of a round, and cancels out.
+
+Groups are compared this way only if all of this holds. Otherwise they are compared as a whole, as described above, and a warning names the reason:
+
+- All runs belong to experiments with rounds.
+- Every round has exactly one counted run of each of the two configurations. A run that is marked, or that was repeated later, does not count.
+- There are enough rounds to find anything. With 6 rounds, the smallest possible p-value is 0.031. Each further round halves it.
+
+The decision never looks at the measured values. Choosing the method that finds more would produce false findings. Each comparison says which method it used, in the column `paired` of the exports.
+
+Simulated on 2026-12-29 with the code of `highwater` itself, 1000 experiments per question:
+
+| Question | Round by round | As a whole |
+|---|---|---|
+| How often is a real difference of 8 % found, if the speed of the machine varies by up to 30 %? | 95.3 % | 23.0 % |
+| How often does any of 4 identical candidates get a verdict? The goal is at most 5 % | 2.8 % | Not simulated here |
+| How often does the 95 % interval contain the true change? | 94.7 % | Not simulated here |
+
+`tests/stats.rs` repeats this simulation and compares the p-values with SciPy 1.16.1. The simulated machine changes from round to round and not within one. A disturbance that hits only one run of a round does not cancel out.
+
 ### How well it works
 
-Simulated on 2026-12-29 with a separate implementation of the same methods in Python: 5 to 20 runs, with bell-shaped, skewed and two-peaked values. Each case had 4000 experiments with 1000 resamples, and 2000 for the last question.
+This section is about groups that are compared as a whole. Simulated on 2026-12-29 with a separate implementation of the same methods in Python: 5 to 20 runs, with bell-shaped, skewed and two-peaked values. Each case had 4000 experiments with 1000 resamples, and 2000 for the last question.
 
 | Question | Result |
 |---|---|
@@ -218,7 +242,7 @@ Simulated on 2026-12-29 with a separate implementation of the same methods in Py
 ### Limits
 
 - Compare runs from one machine, one version of `highwater`, one backend and one interval. `compare` warns if they differ.
-- Runs of the baseline followed by runs of the candidate cannot tell a slower program from a machine that became slower. Alternate between them if you can.
+- Runs of the baseline followed by runs of the candidate cannot tell a slower program from a machine that became slower. Alternate between them, for example with [`highwater bench`](benchmarking.md).
 
 ## Large stores
 

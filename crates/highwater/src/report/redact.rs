@@ -22,7 +22,7 @@ pub fn file_name(path: &str) -> &str {
 
 /// Keeps the file name of the program. Hides arguments, folders, declared paths and the names of
 /// environment variables. Labels, tags, notes and reasons of marks stay, because the user chose
-/// them for the report.
+/// them for the report. So do the values of factors, but of paths only the last part.
 pub fn redact(run: &mut RunRecord) {
     let folder = |p: &str| Path::new(p).parent().map(|d| d.to_string_lossy().into_owned());
     let mut secrets: Vec<String> = run.args.iter().chain(&run.env_names).cloned().collect();
@@ -45,6 +45,9 @@ pub fn redact(run: &mut RunRecord) {
         }
     }
     run.sizes.iter_mut().for_each(|p| p.path = HIDDEN.into());
+    for level in run.factors.iter_mut().map(|f| &mut f.level) {
+        level.text = file_name(&level.text).into();
+    }
     run.program = file_name(&run.program).into();
     run.args = hidden(run.args.len(), "argument");
     run.env_names = hidden(run.env_names.len(), "name");
@@ -56,6 +59,7 @@ pub fn redact(run: &mut RunRecord) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::experiment::{Factor, Level};
     use crate::sizes::{PathSizes, Role, scan};
 
     #[test]
@@ -80,6 +84,7 @@ mod tests {
                 before: failed.clone(),
                 after: failed,
             }],
+            factors: vec![Factor { name: "file".into(), level: Level { text: "/home/ada/big".into(), number: None } }],
             ..Default::default()
         };
         redact(&mut run);
@@ -89,7 +94,7 @@ mod tests {
         }
         assert_eq!((run.program.as_str(), &run.args[..]), ("tool.exe", &["(2 arguments hidden)".to_string()][..]));
         assert_eq!(run.warnings[2], "3 samples could not be read");
-        assert_eq!(run.label.as_deref(), Some("kept"));
+        assert_eq!((run.label.as_deref(), run.factors[0].level.text.as_str()), (Some("kept"), "big"));
     }
 
     #[test]

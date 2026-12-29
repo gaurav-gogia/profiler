@@ -1,7 +1,7 @@
 //! Options that select stored runs, shared by every command that works on them.
 use super::{Failure, USAGE};
 use crate::record::{MarkKind, RunRecord};
-use crate::store::{BootFilter, ExitFilter, Filter, Query, Selector, Warmup};
+use crate::store::{BootFilter, ExitFilter, ExperimentFilter, Filter, Query, Selector, Warmup};
 use clap::ValueEnum;
 use std::collections::BTreeSet;
 
@@ -47,6 +47,12 @@ pub struct Filters {
     /// booted, or only later ones
     #[arg(long, value_name = "WHICH", value_enum)]
     boot: Option<BootFilter>,
+    /// Only runs of this experiment, by the name in its benchmark file or by its number
+    #[arg(long, value_name = "NAME|N")]
+    experiment: Option<ExperimentFilter>,
+    /// Only runs of experiments with this value of a matrix key. Repeat it to require several
+    #[arg(long, value_name = "NAME=VALUE", value_parser = factor)]
+    factor: Vec<(String, String)>,
     /// What to do with warmup runs
     #[arg(long, value_name = "HOW", value_enum)]
     warmup: Option<Warmup>,
@@ -73,6 +79,13 @@ fn date(s: &str) -> Result<String, String> {
 fn note_filter(s: &str) -> Result<(String, Option<String>), String> {
     let (key, value) = s.split_once('=').map_or((s, None), |(k, v)| (k, Some(v.to_string())));
     if key.is_empty() { Err("expected KEY or KEY=VALUE".into()) } else { Ok((key.into(), value)) }
+}
+
+fn factor(s: &str) -> Result<(String, String), String> {
+    match s.split_once('=') {
+        Some((name, value)) if !name.is_empty() => Ok((name.into(), value.into())),
+        _ => Err("expected NAME=VALUE".into()),
+    }
 }
 
 impl Filters {
@@ -104,13 +117,16 @@ impl Filters {
             add("note", &value.as_ref().map_or(key.clone(), |v| format!("{key}={v}")));
         }
         self.boot.iter().for_each(|v| add("boot", &word(v.to_possible_value())));
+        self.experiment.iter().for_each(|v| add("experiment", v));
+        self.factor.iter().for_each(|(name, value)| add("factor", &format!("{name}={value}")));
         self.warmup.iter().for_each(|v| add("warmup", &word(v.to_possible_value())));
         if out.is_empty() { "all runs".into() } else { out.join(" ") }
     }
 
     /// Whether nothing narrows the selection.
     pub fn is_empty(&self) -> bool {
-        let Filter { program, labels, tags, since, until, host, exit, notes, boot } = self.filter();
+        let Filter { program, labels, tags, since, until, host, exit, notes, boot, experiment, factors } =
+            self.filter();
         program.is_none()
             && labels.is_empty()
             && tags.is_empty()
@@ -120,6 +136,8 @@ impl Filters {
             && exit == ExitFilter::Any
             && notes.is_empty()
             && boot.is_none()
+            && experiment.is_none()
+            && factors.is_empty()
     }
 
     fn filter(&self) -> Filter {
@@ -133,6 +151,8 @@ impl Filters {
             exit: self.exit,
             notes: self.note.clone(),
             boot: self.boot,
+            experiment: self.experiment.clone(),
+            factors: self.factor.clone(),
         }
     }
 }
@@ -157,30 +177,66 @@ pub struct Include {
     include: Vec<MarkKind>,
 }
 
-/// Runs that were left out because of their marks.
+/// Why a run does not count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    Marked(MarkKind),
+    /// A later run took its position in the experiment.
+    Repeated,
+}
+
+impl Reason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Reason::Marked(kind) => kind.as_str(),
+            Reason::Repeated => "repeated later",
+        }
+    }
+}
+
+/// Runs that were left out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LeftOut {
     pub faulty: usize,
     pub stale: usize,
+    pub repeated: usize,
 }
 
 impl LeftOut {
+    fn count(&mut self, reason: Reason) {
+        *match reason {
+            Reason::Marked(MarkKind::Faulty) => &mut self.faulty,
+            Reason::Marked(MarkKind::Stale) => &mut self.stale,
+            Reason::Repeated => &mut self.repeated,
+        } += 1;
+    }
+
     pub fn text(self) -> Option<String> {
-        let parts: Vec<_> = [(self.faulty, "faulty"), (self.stale, "stale")]
-            .into_iter()
-            .filter(|(n, _)| *n > 0)
-            .map(|(n, what)| format!("{n} {what}"))
-            .collect();
-        let total = self.faulty + self.stale;
+        let marked = self.faulty + self.stale;
+        let total = marked + self.repeated;
+        let parts: Vec<_> = [
+            (self.faulty, MarkKind::Faulty.as_str()),
+            (self.stale, MarkKind::Stale.as_str()),
+            (self.repeated, Reason::Repeated.as_str()),
+        ]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, what)| format!("{n} {what}"))
+        .collect();
         let runs = if total == 1 { "run" } else { "runs" };
-        (total > 0).then(|| format!("{total} {runs} left out: {}; see --include", parts.join(", ")))
+        let hint = if marked > 0 { "; see --include" } else { "" };
+        (total > 0).then(|| format!("{total} {runs} left out: {}{hint}", parts.join(", ")))
     }
 }
 
 impl std::ops::Add for LeftOut {
     type Output = LeftOut;
     fn add(self, other: LeftOut) -> LeftOut {
-        LeftOut { faulty: self.faulty + other.faulty, stale: self.stale + other.stale }
+        LeftOut {
+            faulty: self.faulty + other.faulty,
+            stale: self.stale + other.stale,
+            repeated: self.repeated + other.repeated,
+        }
     }
 }
 
@@ -196,33 +252,33 @@ pub fn named(runs: &[RunRecord], selectors: &[Selector]) -> BTreeSet<i64> {
 }
 
 impl Include {
-    /// The mark because of which a run does not count.
-    pub fn excludes(&self, run: &RunRecord) -> Option<MarkKind> {
-        MarkKind::ALL.into_iter().find(|kind| run.has_mark(*kind) && !self.include.contains(kind))
+    pub fn excludes(&self, run: &RunRecord) -> Option<Reason> {
+        let mark = MarkKind::ALL.into_iter().find(|kind| run.has_mark(*kind) && !self.include.contains(kind));
+        mark.map(Reason::Marked).or(run.repeated_later().then_some(Reason::Repeated))
     }
 
-    /// Removes marked runs, except those that the user named by id or as `last`.
+    /// Removes runs that do not count, except those that the user named by id or as `last`.
     pub fn apply(&self, runs: Vec<RunRecord>, selectors: &[Selector]) -> Result<(Vec<RunRecord>, LeftOut), Failure> {
         let named = named(&runs, selectors);
         let mut out = LeftOut::default();
         let kept: Vec<_> = runs
             .into_iter()
             .filter(|r| {
-                let mark = if r.id.is_some_and(|id| named.contains(&id)) { None } else { self.excludes(r) };
-                match mark {
-                    Some(MarkKind::Faulty) => out.faulty += 1,
-                    Some(MarkKind::Stale) => out.stale += 1,
-                    None => {}
+                let reason = if r.id.is_some_and(|id| named.contains(&id)) { None } else { self.excludes(r) };
+                if let Some(reason) = reason {
+                    out.count(reason);
                 }
-                mark.is_none()
+                reason.is_none()
             })
             .collect();
         if kept.is_empty() && out != LeftOut::default() {
-            return Err(Failure {
-                message: "every matching run is marked faulty or stale".into(),
-                hint: Some("add --include faulty,stale to use them".into()),
-                code: super::INTERNAL,
-            });
+            let marked = out.faulty + out.stale > 0;
+            let (message, hint) = if marked {
+                ("every matching run is marked faulty or stale", "add --include faulty,stale to use them")
+            } else {
+                ("every matching run was repeated later in its experiment", "name the run by its number to use it")
+            };
+            return Err(Failure { message: message.into(), hint: Some(hint.into()), code: super::INTERNAL });
         }
         Ok((kept, out))
     }
@@ -256,12 +312,13 @@ mod tests {
             let (kept, out) = Include { include: include.to_vec() }.apply(runs(), selectors).unwrap();
             (kept.iter().filter_map(|r| r.id).collect::<Vec<_>>(), out)
         };
-        assert_eq!(apply(&[], &[]), (vec![1], LeftOut { faulty: 2, stale: 1 }));
-        assert_eq!(apply(&[Stale], &[]), (vec![1, 3], LeftOut { faulty: 2, stale: 0 }));
+        assert_eq!(apply(&[], &[]), (vec![1], LeftOut { faulty: 2, stale: 1, repeated: 0 }));
+        assert_eq!(apply(&[Stale], &[]), (vec![1, 3], LeftOut { faulty: 2, stale: 0, repeated: 0 }));
         assert_eq!(apply(&[Stale, Faulty], &[]).0, [1, 2, 3, 4]);
         assert_eq!(apply(&[], &[Selector::Run(3), Selector::Last]).0, [1, 3, 4]);
-        let text = LeftOut { faulty: 2, stale: 1 }.text().unwrap();
-        assert!(text.starts_with("3 runs left out: 2 faulty, 1 stale"), "{text}");
+        let text = |faulty, stale, repeated| LeftOut { faulty, stale, repeated }.text().unwrap();
+        assert_eq!(text(2, 1, 1), "4 runs left out: 2 faulty, 1 stale, 1 repeated later; see --include");
+        assert_eq!(text(0, 0, 1), "1 run left out: 1 repeated later");
         assert!(Include { include: vec![] }.apply(vec![run(2, &[Faulty])], &[]).is_err());
     }
 }

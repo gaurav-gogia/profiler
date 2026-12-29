@@ -1,5 +1,6 @@
 //! One run with everything known about it, as stored and exported.
 use crate::boot::Boot;
+use crate::experiment::{Factor, Place};
 use crate::host::Host;
 use crate::metrics::{Def, Metric};
 use crate::platform::{Exit, Sample};
@@ -86,6 +87,10 @@ pub struct RunRecord {
     /// Set by the store.
     pub position: Option<Position>,
     pub marks: Vec<Mark>,
+    /// Set for runs of an experiment.
+    pub place: Option<Place>,
+    /// What an experiment varies. By name when read from the store.
+    pub factors: Vec<Factor>,
     /// Declared inputs, then outputs, each by name.
     pub sizes: Vec<PathSizes>,
     pub metrics: Vec<Metric>,
@@ -109,6 +114,21 @@ impl RunRecord {
 
     pub fn has_mark(&self, kind: MarkKind) -> bool {
         self.marks.iter().any(|m| m.mark == kind)
+    }
+
+    /// Whether a later run took the position of this one in its experiment.
+    pub fn repeated_later(&self) -> bool {
+        self.place.as_ref().is_some_and(|p| p.repeated_later)
+    }
+
+    /// Whether statistics use the run unless asked otherwise.
+    pub fn counts(&self) -> bool {
+        !self.warmup && self.marks.is_empty() && !self.repeated_later()
+    }
+
+    /// The factors as `level=best n=2`.
+    pub fn factor_text(&self) -> String {
+        self.factors.iter().map(|f| format!("{}={}", f.name, f.level.text)).collect::<Vec<_>>().join(" ")
     }
 
     /// Whether `boot_repeat` counts an earlier run since the machine was booted.

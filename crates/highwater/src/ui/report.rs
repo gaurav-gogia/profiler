@@ -106,6 +106,12 @@ impl Report<'_> {
         about.extend(run.id.map(|id| format!("run #{id}")));
         about.extend(run.label.as_ref().map(|l| format!("label {l}")));
         about.extend(run.warmup.then(|| "warmup".to_string()));
+        if let Some(p) = &run.place {
+            let round = p.block.map(|b| format!(", round {b}")).unwrap_or_default();
+            about.push(format!("experiment {} (#{}), position {}{round}", p.name, p.experiment, p.position));
+            about.extend((!run.factors.is_empty()).then(|| run.factor_text()));
+            about.extend(p.repeated_later.then(|| "repeated later, does not count".to_string()));
+        }
         about
             .extend(run.position.filter(|p| p.config_repeat > 1).map(|p| format!("identical run {}", p.config_repeat)));
         about.extend(run.position.and_then(|p| p.boot_repeat).map(|n| {

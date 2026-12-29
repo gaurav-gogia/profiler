@@ -67,7 +67,7 @@
         },
         "id": { "$ref": "#/$defs/run_id" },
         "group": {
-          "description": "Runs that were started together with --runs have the same number.",
+          "description": "Runs that were started together with --runs, or of one configuration of an experiment, have the same number.",
           "type": ["integer", "null"]
         },
         "warmup": { "description": "Warmup runs do not count for statistics.", "type": "boolean" },
@@ -111,6 +111,12 @@
           "minimum": 1
         },
         "boot": { "$ref": "#/$defs/boot" },
+        "experiment": { "$ref": "#/$defs/place" },
+        "factors": {
+          "description": "Values of the matrix keys of the benchmark file, as the program got them. Absent if the run belongs to no experiment.",
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
         "sizes": {
           "description": "Declared inputs and outputs. Absent if there were none.",
           "type": "array",
@@ -167,6 +173,34 @@
           "description": "Number of the run among those of the same boot with the same declared input, or with the same command if no input was declared. 1 means that files were probably not in memory yet.",
           "type": ["integer", "null"],
           "minimum": 1
+        }
+      }
+    },
+    "place": {
+      "description": "Where the run stands in its experiment. Absent if it belongs to none.",
+      "type": "object",
+      "required": ["id", "name", "order", "seed", "reboot", "position", "block", "repeated_later"],
+      "properties": {
+        "id": { "type": "integer" },
+        "name": { "type": "string" },
+        "order": { "enum": ["interleaved", "random", "sequential"] },
+        "seed": {
+          "description": "Of a random order. A string, because many readers round large integers.",
+          "type": ["string", "null"]
+        },
+        "reboot": {
+          "description": "When the machine should be rebooted. 'boot' tells what happened.",
+          "enum": ["experiment", "run", "off"]
+        },
+        "position": { "description": "In the planned order, starting at 1.", "type": "integer", "minimum": 1 },
+        "block": {
+          "description": "The round. In each round every configuration runs once. Null for a sequential order.",
+          "type": ["integer", "null"],
+          "minimum": 1
+        },
+        "repeated_later": {
+          "description": "The run failed or was interrupted, and a later one took its position. It does not count for statistics.",
+          "type": "boolean"
         }
       }
     },
@@ -338,7 +372,14 @@
         "candidate": { "$ref": "#/$defs/group_position" },
         "median_baseline": { "type": "number" },
         "median": { "type": "number" },
-        "change_pct": { "description": "Null if the baseline is zero.", "type": ["number", "null"] },
+        "change_pct": {
+          "description": "Change of the median, or the median change of all rounds if 'paired' is true. Null if the baseline is not positive.",
+          "type": ["number", "null"]
+        },
+        "paired": {
+          "description": "Whether the runs of each round of an experiment were compared with each other.",
+          "type": "boolean"
+        },
         "change_interval_pct": { "$ref": "#/$defs/interval" },
         "cliffs_delta": {
           "description": "-1 if every run is below every run of the baseline, 1 if every run is above.",
@@ -347,7 +388,12 @@
           "maximum": 1
         },
         "cliffs_delta_interval": { "$ref": "#/$defs/interval" },
-        "p": { "description": "Two-sided Mann-Whitney U test.", "type": "number", "minimum": 0, "maximum": 1 },
+        "p": {
+          "description": "Two-sided Mann-Whitney U test, or Wilcoxon signed-rank test if 'paired' is true.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
         "p_corrected": { "type": "number", "minimum": 0, "maximum": 1 },
         "detectable_pct": {
           "description": "About the smallest change these runs could show. Null if there are too few.",

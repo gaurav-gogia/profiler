@@ -31,6 +31,9 @@ rows = db.execute("""
 | `v1_warnings` | Run and warning | `run_id`, `seq`, `text` |
 | `v1_hosts` | Machine | `host_id`, `os`, `kernel`, `cpu_model`, `cpus`, `governor`, `virtual_machine` |
 | `v1_sizes` | Run, declared path and moment | `run_id`, `name`, `role`, `path`, `moment`, `state`, `kind`, `logical_bytes`, `allocated_bytes`, `files`, `directories`, `links`, `others`, `shared_links`, `newest_mtime_ns`, `errors`, `changed`, `scan_ns`, `detail` |
+| `v1_experiments` | Experiment | `experiment_id`, `name`, `directory`, `ordering`, `seed`, `reboot`, `started_at`, `planned_runs`, `runs` |
+| `v1_experiment_runs` | Run of an experiment | `run_id`, `experiment_id`, `position`, `block`, `repeated_later` |
+| `v1_factors` | Run and matrix key | `run_id`, `name`, `value`, `number` |
 
 What to know about the values:
 
@@ -39,6 +42,10 @@ What to know about the values:
 - The counters in `v1_samples` are cumulative. `procs`, `rss_bytes`, `rchar` and `wchar` are `NULL` in samples that did not read them.
 - `used` in `v1_configurations` counts runs that are neither warmups nor marked.
 - `moment` in `v1_sizes` is `before` or `after`. `state` is `measured`, `missing`, `partial` or `unreadable`. The sizes are `NULL` if the path was unreadable, and too small if it was `partial`.
+- `block` in `v1_experiment_runs` is the round of the run, warmups included. It is `NULL` if the order was `sequential`.
+- `repeated_later` is 1 if the run failed or was interrupted, and was measured again at the same `position`. Leave such runs out.
+- `value` in `v1_factors` is the text that the program got. `number` is `NULL` if the benchmark file has no number there.
+- `runs` in `v1_experiments` counts every stored run, also those that were repeated later. It can be larger than `planned_runs`.
 
 ## Columns of `v1_runs`
 
@@ -71,6 +78,18 @@ SELECT r.program, r.args,
 FROM v1_runs r JOIN v1_metrics m USING (run_id)
 WHERE m.metric_id = 'time.wall' AND r.boot_id IS NOT NULL
 GROUP BY r.program, r.args, r.cwd;
+```
+
+Running time of every counted run of an experiment, with the matrix key `level`:
+
+```sql
+SELECT f.value AS level, e.block, m.value / 1e9 AS seconds
+FROM v1_experiment_runs e
+JOIN v1_runs r USING (run_id)
+JOIN v1_factors f ON f.run_id = e.run_id AND f.name = 'level'
+JOIN v1_metrics m ON m.run_id = e.run_id AND m.metric_id = 'time.wall'
+WHERE e.experiment_id = 1 AND e.repeated_later = 0 AND r.warmup = 0 AND r.faulty = 0 AND r.stale = 0
+ORDER BY f.number, e.block;
 ```
 
 Metrics that could not be measured, with the reason:

@@ -1,5 +1,6 @@
 //! What a set of runs says, calculated once. Every output format draws the same `Dataset`, so
 //! they cannot disagree.
+mod blocks;
 pub mod checks;
 pub mod methods;
 pub mod redact;
@@ -10,6 +11,8 @@ use crate::metrics::{self as m, Def, Quality};
 use crate::record::RunRecord;
 use crate::stats::across::{Summary, summarize};
 use crate::stats::compare::{Comparison, Correction, Evidence, judge, out_of_reach};
+use blocks::{Pairing, pairing};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Runs that belong together, usually those of one configuration.
@@ -199,6 +202,37 @@ fn on_all_processors<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) 
     done.into_iter().map(|(_, result)| result).collect()
 }
 
+/// Says where runs of an experiment were compared like runs that have nothing to do with each
+/// other, which finds less.
+fn not_paired(pairings: &[Pairing], baseline: usize, comparisons: &[Compared]) -> Vec<Check> {
+    let mut reasons: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (i, pairing) in pairings.iter().enumerate().filter(|(i, _)| *i != baseline) {
+        let why = match pairing {
+            Pairing::Independent => continue,
+            Pairing::Broken(why) => why.clone(),
+            Pairing::Rounds(_) => {
+                let apart = comparisons.iter().filter(|c| c.candidate == i && !c.result.evidence.paired);
+                let labels: Vec<String> = apart.map(|c| c.def.label_in_text()).collect();
+                if labels.is_empty() {
+                    continue;
+                }
+                format!("some runs have no value for {}", labels.join(", "))
+            }
+        };
+        reasons.entry(why).or_default().push(i);
+    }
+    let text = |why: &str| format!("compared without the rounds of the experiment: {why}");
+    let mut out = Vec::new();
+    for (why, candidates) in reasons {
+        if candidates.len() + 1 == pairings.len() {
+            out.push(Check { group: None, text: text(&why) });
+        } else {
+            out.extend(candidates.into_iter().map(|i| Check { group: Some(i), text: text(&why) }));
+        }
+    }
+    out
+}
+
 /// Metrics for charts if the user named none.
 const USUAL_CHARTS: [&Def; 4] = [m::TIME_WALL, m::CPU_TOTAL, m::MEM_CGROUP_PEAK, m::SIZE_OUTPUT_GROWTH];
 
@@ -230,8 +264,22 @@ pub fn build(request: Request) -> Dataset {
         let candidates = || (0..sets.len()).filter(|i| *i != base);
         pairs.extend(tested.iter().flat_map(|def| candidates().map(move |candidate| (*def, base, candidate))));
     }
+    let tests = if correction == Correction::Holm { pairs.len() } else { 1 };
+    // One for each set. The baseline paired with itself is never used.
+    let pairings: Vec<Pairing> = match baseline {
+        Some(base) => sets.iter().map(|candidate| pairing(&sets[base], candidate, tests)).collect(),
+        None => Vec::new(),
+    };
     let found = on_all_processors(&pairs, |(def, base, candidate)| {
-        Evidence::new(&values(&sets[*base].runs, def), &values(&sets[*candidate].runs, def))
+        let (a, b) = (&sets[*base].runs, &sets[*candidate].runs);
+        if let Pairing::Rounds(rounds) = &pairings[*candidate] {
+            let values =
+                |side: &dyn Fn(&(usize, usize)) -> Option<f64>| rounds.iter().map(side).collect::<Option<Vec<_>>>();
+            if let (Some(a), Some(b)) = (values(&|r| a[r.0].value(def)), values(&|r| b[r.1].value(def))) {
+                return Evidence::paired(&a, &b);
+            }
+        }
+        Evidence::new(&values(a, def), &values(b, def))
     });
     let (pairs, evidence): (Vec<_>, Vec<_>) = pairs.into_iter().zip(found).filter_map(|(p, e)| Some((p, e?))).unzip();
     let hopeless = out_of_reach(&evidence, correction);
@@ -241,7 +289,10 @@ pub fn build(request: Request) -> Dataset {
         .map(|((def, _, candidate), result)| Compared { def, candidate, result })
         .collect();
 
-    let checks = checks::of_dataset(&sets, &watched, comparisons.len(), hopeless);
+    let mut checks = checks::of_dataset(&sets, &watched, comparisons.len(), hopeless);
+    if let Some(base) = baseline {
+        checks.extend(not_paired(&pairings, base, &comparisons));
+    }
     let mut dataset = Dataset {
         selection,
         headings,

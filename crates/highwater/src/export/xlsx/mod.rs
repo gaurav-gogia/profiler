@@ -5,7 +5,9 @@ mod charts;
 use crate::import::xlsx_legacy::{HEADERS, NOTES, NUMBER_COLUMNS};
 use crate::metrics as m;
 use crate::record::RunRecord;
-use crate::report::tables::{self, CONTEXT, Cell, INFO, Table, Units, annotation_keys, context, distinct, info, note};
+use crate::report::tables::{
+    self, CONTEXT, Cell, INFO, Placement, Table, Units, annotation_keys, context, distinct, info, note,
+};
 use crate::report::{Dataset, used_metrics};
 use rust_xlsxwriter::{DocProperties, ExcelDateTime, Format, FormatAlign, Workbook, Worksheet, XlsxError};
 
@@ -157,13 +159,16 @@ fn runs_sheet(ws: &mut Worksheet, runs: &[&RunRecord]) -> Result<(), XlsxError> 
     names.extend(defs.iter().map(|d| format!("{} ({})", d.label, d.unit.as_str().replace('_', " "))));
     names.extend(keys.iter().map(|k| k.to_string()));
     names.extend(CONTEXT.map(String::from));
+    let placement = Placement::of(all());
+    names.extend(placement.columns());
     header(ws, &names)?;
     for (row, r) in (1..).zip(runs) {
         let cells = info(r)
             .into_iter()
             .chain(defs.iter().map(|d| r.value(d).into()))
             .chain(keys.iter().map(|k| note(r.annotations.get(*k))))
-            .chain(context(r));
+            .chain(context(r))
+            .chain(placement.cells(r));
         for (col, cell) in (0..).zip(cells) {
             put(ws, row, col, &cell)?;
         }

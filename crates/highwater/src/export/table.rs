@@ -1,7 +1,7 @@
 //! CSV and Markdown.
 use crate::metrics as m;
 use crate::record::RunRecord;
-use crate::report::tables::{CONTEXT, Cell, INFO, Table, annotation_keys, context, info};
+use crate::report::tables::{CONTEXT, Cell, INFO, Placement, Table, annotation_keys, context, info};
 use crate::report::used_metrics;
 use crate::ui::units;
 
@@ -34,6 +34,8 @@ pub fn runs(runs: &[RunRecord]) -> Table {
     columns.extend(defs.iter().flat_map(|d| [d.id.to_string(), format!("{}.quality", d.id)]));
     columns.extend(keys.iter().map(|k| format!("note.{k}")));
     columns.extend(CONTEXT.map(String::from));
+    let placement = Placement::of(runs.iter());
+    columns.extend(placement.columns());
     let mut table = Table::new(columns);
     for r in runs {
         let mut row = info(r).to_vec();
@@ -44,6 +46,7 @@ pub fn runs(runs: &[RunRecord]) -> Table {
         }
         row.extend(keys.iter().map(|k| r.annotations.get(*k).cloned().into()));
         row.extend(context(r));
+        row.extend(placement.cells(r));
         table.rows.push(row);
     }
     table

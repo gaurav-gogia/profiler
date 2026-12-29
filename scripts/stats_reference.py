@@ -64,6 +64,28 @@ def trend(name, values, tolerance):
     return {"name": name, "values": values, "p": float(p), "tolerance": tolerance}
 
 
+def rounds(rng, name, a, b, by_ratio=True):
+    """Two sides that were measured in the same rounds."""
+    a, b = np.array(a), np.array(b)
+    differences = np.log(b / a) if by_ratio else b - a
+    # Trying every combination of signs is exact, also with ties.
+    test = stats.wilcoxon(differences, zero_method="wilcox", method=stats.PermutationMethod(n_resamples=np.inf))
+    case = {"name": name, "a": a.tolist(), "b": b.tolist(), "p": float(test.pvalue)}
+    if by_ratio:
+        case["ratio"] = float(np.median(b / a))
+        case["interval"] = median_interval(rng, lambda m: m, b / a)
+    return case
+
+
+def paired_cases(rng):
+    drift = np.linspace(100, 160, 12)
+    noise = lambda: rng.lognormal(0, 0.03, 12)
+    yield rounds(rng, "drift", np.round(drift * noise(), 3), np.round(drift * 0.97 * noise(), 3))
+    yield rounds(rng, "same", np.round(drift * noise(), 3), np.round(drift * noise(), 3))
+    # A size of zero has no ratio, so the plain differences are tested. Some are equal, one is zero.
+    yield rounds(rng, "ties", [0.0, 5, 5, 6, 7, 7, 8, 9], [2.0, 7, 4, 9, 7, 9, 12, 14], by_ratio=False)
+
+
 def main():
     rng = np.random.default_rng(SEED)
     pairs = [pair(rng, *group) for group in groups(rng)]
@@ -75,7 +97,8 @@ def main():
         trend("ties", [1.0, 1.0, 2.0, 2.0, 3.0, 2.0, 4.0, 4.0], 0.01),
     ]
     versions = {"scipy": scipy.__version__, "numpy": np.__version__}
-    print(json.dumps({"made_with": versions, "pairs": pairs, "trends": trends}, indent=1))
+    paired = list(paired_cases(rng))
+    print(json.dumps({"made_with": versions, "pairs": pairs, "trends": trends, "rounds": paired}, indent=1))
 
 
 if __name__ == "__main__":

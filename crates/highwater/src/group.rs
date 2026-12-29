@@ -1,4 +1,5 @@
 //! Splits runs into groups by what is known about them.
+use crate::experiment::Level;
 use crate::record::RunRecord;
 use crate::report::redact::file_name;
 use std::collections::BTreeMap;
@@ -14,6 +15,9 @@ pub enum Key {
     Host,
     Boot,
     Note(String),
+    /// A key of the matrix of a benchmark file.
+    Factor(String),
+    Experiment,
 }
 
 impl FromStr for Key {
@@ -25,9 +29,14 @@ impl FromStr for Key {
             "command" => Key::Command,
             "host" => Key::Host,
             "boot" => Key::Boot,
+            "experiment" => Key::Experiment,
             _ => match s.split_once(':') {
                 Some(("note", key)) if !key.is_empty() => Key::Note(key.into()),
-                _ => return Err("expected label, program, command, host, boot or note:KEY".into()),
+                Some(("factor", name)) if !name.is_empty() => Key::Factor(name.into()),
+                _ => {
+                    let keys = "label, program, command, host, boot, experiment, factor:NAME or note:KEY";
+                    return Err(format!("expected {keys}"));
+                }
             },
         })
     }
@@ -41,7 +50,8 @@ impl Key {
             Key::Command => "Command",
             Key::Host => "Host",
             Key::Boot => "Boot",
-            Key::Note(key) => key,
+            Key::Note(key) | Key::Factor(key) => key,
+            Key::Experiment => "Experiment",
         }
     }
 
@@ -57,24 +67,55 @@ impl Key {
             Key::Host => run.host_id.map_or(Value::Missing, Value::Host),
             Key::Boot => text(run.boot.as_ref().and_then(|b| b.id.as_ref())),
             Key::Note(key) => text(run.annotations.get(key)),
+            Key::Factor(name) => match run.factors.iter().find(|f| f.name == *name).map(|f| &f.level) {
+                None => Value::Missing,
+                Some(Level { text, number: Some(n) }) => Value::Number { rank: rank(*n), text: text.clone() },
+                Some(Level { text, number: None }) => Value::Text(text.clone()),
+            },
+            Key::Experiment => match &run.place {
+                Some(p) => Value::Experiment { id: p.experiment, name: p.name.clone() },
+                None => Value::Missing,
+            },
         }
     }
+}
+
+/// An integer with the same order as the number, because floats have no total order of their
+/// own. The same steps as in `f64::total_cmp`.
+fn rank(number: f64) -> i64 {
+    let bits = number.to_bits() as i64;
+    bits ^ (((bits >> 63) as u64) >> 1) as i64
 }
 
 /// Ordered, so that the same runs always give the same list of groups.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Value {
     Missing,
+    /// `2` comes before `10`.
+    Number {
+        rank: i64,
+        text: String,
+    },
     Text(String),
-    Command { program: String, args: Vec<String>, cwd: Option<String>, input: Option<String> },
+    Command {
+        program: String,
+        args: Vec<String>,
+        cwd: Option<String>,
+        input: Option<String>,
+    },
     Host(i64),
+    Experiment {
+        id: i64,
+        name: String,
+    },
 }
 
 impl std::fmt::Display for Value {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Value::Missing => write!(f, "-"),
-            Value::Text(t) => write!(f, "{t}"),
+            Value::Text(text) | Value::Number { text, .. } => write!(f, "{text}"),
+            Value::Experiment { id, name } => write!(f, "{name} (#{id})"),
             Value::Command { program, args, .. } => {
                 let name = Path::new(program).file_name().map_or(program.into(), |n| n.to_string_lossy());
                 write!(f, "{name}")?;
@@ -129,7 +170,7 @@ pub fn redacted_names(groups: &[Group], keys: &[Key]) -> Vec<Vec<String>> {
             let number = commands.partition_point(|c| *c < value) + 1;
             format!("{} (configuration {number})", file_name(program))
         }
-        Value::Text(path) if *key == Key::Program => file_name(path).into(),
+        Value::Text(path) if matches!(key, Key::Program | Key::Factor(_)) => file_name(path).into(),
         other => other.to_string(),
     };
     groups.iter().map(|g| keys.iter().zip(&g.values).map(name).collect()).collect()
@@ -174,9 +215,24 @@ mod tests {
     }
 
     #[test]
+    fn numbers_are_sorted_as_numbers() {
+        use crate::experiment::Factor;
+        let with = |text: &str| RunRecord {
+            factors: vec![Factor { name: "n".into(), level: Level { text: text.into(), number: text.parse().ok() } }],
+            ..Default::default()
+        };
+        let runs = [with("10"), with("x"), with("2"), with("-1.5"), run(None, &[], "/"), with("-3")];
+        let key = [Key::Factor("n".into())];
+        assert_eq!(names(&group(&runs, &key)).concat(), ["-", "-3", "-1.5", "2", "10", "x"]);
+        let folder = [with("/home/me/corpus")];
+        assert_eq!(redacted_names(&group(&folder, &key), &key).concat(), ["corpus"]);
+    }
+
+    #[test]
     fn keys() {
         assert_eq!("note:a:b".parse(), Ok(Key::Note("a:b".into())));
-        for wrong in ["", "note:", "tag", "Label"] {
+        assert_eq!("factor:level".parse(), Ok(Key::Factor("level".into())));
+        for wrong in ["", "note:", "factor:", "tag", "Label"] {
             assert!(wrong.parse::<Key>().is_err(), "{wrong}");
         }
     }

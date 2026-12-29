@@ -261,6 +261,14 @@ pub fn find(id: &str) -> Option<&'static Def> {
     known().find(|d| d.id == id)
 }
 
+/// Like `find`, but explains what is wrong.
+pub fn lookup(id: &str) -> Result<&'static Def, String> {
+    find(id).ok_or_else(|| {
+        let near: Vec<_> = known().map(|d| d.id).filter(|known| known.contains(id.trim())).collect();
+        if near.is_empty() { "unknown metric".into() } else { format!("did you mean {}?", near.join(", ")) }
+    })
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Metric {
     pub def: &'static Def,

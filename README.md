@@ -12,6 +12,7 @@ Windows. macOS support is [experimental](#platforms).
 
 [Install](#install) · [Quick start](#quick-start) ·
 [Compare variants](#compare-variants) ·
+[Experiments](#run-an-experiment) ·
 [Input and output sizes](#measure-input-and-output-sizes) ·
 [Share the results](#share-the-results) ·
 [Keep results clean](#keep-results-clean) · [Accuracy](#accuracy) ·
@@ -108,6 +109,7 @@ highwater run --json result.json -- ./program
 | ------------- | --------------------------------------------------------- |
 | `run`         | Run a program and measure its whole process tree          |
 | `show`        | Show stored runs with charts                              |
+| `bench`       | Run an experiment that a file describes                   |
 | `compare`     | Compare sets of stored runs with a baseline               |
 | `list`        | List stored runs, or count them in groups                 |
 | `export`      | Write runs as JSON, CSV, Markdown or an Excel workbook    |
@@ -168,6 +170,47 @@ Level 1 needs an eighth of the time and writes a file that is 30 % larger.
 
 `compare --by label --baseline level-6` does the same for all stored labels.
 [Methodology](docs/methodology.md#statistics) has the methods and their limits.
+
+## Run an experiment
+
+The loop above measures one level after the other. If the machine gets slower
+meanwhile, that looks like a difference between the levels. A benchmark file
+avoids this, and you can repeat it later:
+
+```toml
+version = 1
+
+[experiment]
+name = "zstd-levels"
+runs = 8
+warmup = 1
+baseline = { level = 19 }
+primary = ["time.wall", "size.output_growth"]
+
+[inputs]
+source = "sqlite3.c"
+
+[outputs]
+packed = "sqlite3.c.zst"
+
+[matrix]
+level = [19, 9, 3]
+
+[command]
+prepare = ["rm", "-f", "{packed}"]
+run = ["zstd", "-q", "-{level}", "{source}", "-o", "{packed}"]
+```
+
+```sh
+highwater bench zstd.toml --dry-run    # print every command, run nothing
+highwater bench zstd.toml              # measure, then compare with the baseline
+highwater bench zstd.toml --resume     # continue after a failure, Ctrl-C or a reboot
+```
+
+`bench` alternates between the levels and compares the runs of the same round
+with each other. With several keys under `[matrix]` it tries every combination.
+A benchmark file runs commands, so read one from somebody else before you use
+it. [Experiments](docs/benchmarking.md) explains every key.
 
 ## Measure input and output sizes
 
@@ -292,14 +335,14 @@ defines every value.
 | Topic               | Behaviour                                                                                                                                                    |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Results             | Stored in `highwater.db` in the current directory. Use `--store` for another file, or `--no-store` for none                                                  |
-| Settings            | Command line options only, never environment variables. `NO_COLOR` therefore has no effect: use `--color never`. Use `--ascii` for terminals without Unicode |
+| Settings            | Command line options and benchmark files only, never environment variables. `NO_COLOR` therefore has no effect: use `--color never`. Use `--ascii` for terminals without Unicode |
 | Output              | The report goes to standard error. Standard output belongs to your program                                                                                   |
 | Live view           | Shown when the program does not write to the terminal, for example with `--stdout null --stderr null`                                                        |
 | Exit code           | That of your program, or 128+N if signal N killed it. 124 timeout, 125 `highwater` failed, 126 not executable, 127 not found                                 |
 | Processes left over | Killed when the program exits. Change this with `--orphans wait` or `--orphans leave`                                                                        |
 | Upgrades            | The first command of a new version upgrades an older store and keeps the original, for example as `highwater.db.v1.bak`                                      |
 | Permissions         | Never asks for administrator rights and never clears caches. Use `--prepare` to run your own command before each run                                         |
-| Privacy             | Nothing is sent anywhere. Program arguments are stored. For `--env`, the names are stored but not the values                                                 |
+| Privacy             | Nothing is sent anywhere. Program arguments and the text of benchmark files are stored. For `--env`, the names are stored but not the values                                                 |
 
 ## Platforms
 
@@ -342,6 +385,8 @@ open questions.
 
 ## Documentation
 
+- [Experiments](docs/benchmarking.md): the benchmark file, order, reboots and
+  resuming
 - [Metrics](docs/metrics.md): what each value means on each system, and known
   gaps
 - [Methodology](docs/methodology.md): how accuracy was tested, and how to choose

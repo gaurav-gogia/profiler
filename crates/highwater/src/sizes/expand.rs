@@ -2,9 +2,17 @@
 use super::declare::Declared;
 use std::ffi::{OsStr, OsString};
 
-/// Replaces `{NAME}` by the declared path as it was typed, and `{{NAME}}` by a literal
-/// `{NAME}`. Only declared names count, so braces that belong to the program stay as they are.
-pub fn expand(argument: &OsStr, declared: &[Declared]) -> OsString {
+/// A name and what stands for it.
+pub type Replacement = (String, OsString);
+
+/// Declared paths as they were typed.
+pub fn replacements(declared: &[Declared]) -> Vec<Replacement> {
+    declared.iter().map(|d| (d.name.clone(), d.typed.clone().into())).collect()
+}
+
+/// Replaces `{NAME}` by what stands for it, and `{{NAME}}` by a literal `{NAME}`. Only known
+/// names count, so braces that belong to the program stay as they are.
+pub fn expand(argument: &OsStr, names: &[Replacement]) -> OsString {
     let bytes = argument.as_encoded_bytes();
     let mut out = OsString::with_capacity(bytes.len());
     let mut copy = |from: usize, to: usize, then: &OsStr| {
@@ -14,7 +22,7 @@ pub fn expand(argument: &OsStr, declared: &[Declared]) -> OsString {
     };
     let (mut copied, mut at) = (0, 0);
     while at < bytes.len() {
-        match placeholder(&bytes[at..], declared) {
+        match placeholder(&bytes[at..], names) {
             Some((length, replacement)) => {
                 copy(copied, at, &replacement);
                 at += length;
@@ -28,17 +36,17 @@ pub fn expand(argument: &OsStr, declared: &[Declared]) -> OsString {
 }
 
 /// The placeholder at the start of `text`: its length and what replaces it.
-fn placeholder(text: &[u8], declared: &[Declared]) -> Option<(usize, OsString)> {
+fn placeholder(text: &[u8], names: &[Replacement]) -> Option<(usize, OsString)> {
     if text.first() != Some(&b'{') {
         return None;
     }
-    declared.iter().find_map(|d| {
-        let simple = format!("{{{}}}", d.name);
+    names.iter().find_map(|(name, replacement)| {
+        let simple = format!("{{{name}}}");
         let escaped = format!("{{{simple}}}");
         if text.starts_with(escaped.as_bytes()) {
             Some((escaped.len(), simple.into()))
         } else if text.starts_with(simple.as_bytes()) {
-            Some((simple.len(), d.typed.clone().into()))
+            Some((simple.len(), replacement.clone()))
         } else {
             None
         }
@@ -51,14 +59,14 @@ mod tests {
     use crate::sizes::declare::Role;
     use proptest::prelude::*;
 
-    fn declared() -> Vec<Declared> {
+    fn declared() -> Vec<Replacement> {
         let one = |name: &str, role, path: &str| Declared {
             name: name.into(),
             role,
             typed: path.into(),
             path: "/unused".into(),
         };
-        vec![one("input", Role::Input, "in put"), one("db", Role::Output, "{input}")]
+        replacements(&[one("input", Role::Input, "in put"), one("db", Role::Output, "{input}")])
     }
 
     #[test]

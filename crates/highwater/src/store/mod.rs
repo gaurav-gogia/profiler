@@ -1,4 +1,5 @@
 //! SQLite storage. Every run is written in one transaction.
+mod experiments;
 mod migrate;
 mod query;
 
@@ -13,10 +14,11 @@ use rusqlite::{
 use std::path::Path;
 use std::time::Duration;
 
+pub use experiments::{Attempt, Experiment};
 pub use migrate::Upgrade;
 use migrate::VERSION;
 use query::Conditions;
-pub use query::{BootFilter, ExitFilter, Filter, Query, Selector, Warmup};
+pub use query::{BootFilter, ExitFilter, ExperimentFilter, Filter, Query, Selector, Warmup};
 
 /// What the conditions of a query refer to.
 const RUNS: &str = "runs JOIN v1_runs v ON v.run_id = runs.id";
@@ -149,6 +151,7 @@ impl Store {
                     insert_size(&tx, id, &p.name, moment, size)?;
                 }
             }
+            experiments::insert_place(&tx, id, run.place.as_ref(), &run.factors)?;
         }
         tx.commit()?;
         run.id = Some(id);
@@ -350,6 +353,8 @@ impl Store {
             boot: boot.transpose()?,
             position: Some(Position { config_repeat: r.get(20)?, boot_run: r.get(21)?, boot_repeat: r.get(22)? }),
             marks: self.read_marks(id)?,
+            place: self.read_place(id)?,
+            factors: self.read_factors(id)?,
             sizes: self.read_sizes(id)?,
             metrics,
             warnings: firsts("SELECT text, '' FROM warnings WHERE run_id = ?1 ORDER BY seq")?,
@@ -740,6 +745,9 @@ mod tests {
                  last_run_id",
             ),
             ("v1_hosts", "host_id os kernel cpu_model cpus governor virtual_machine"),
+            ("v1_factors", "run_id name value number"),
+            ("v1_experiments", "experiment_id name directory ordering seed reboot started_at planned_runs runs"),
+            ("v1_experiment_runs", "run_id experiment_id position block repeated_later"),
         ] {
             let q = store.db.prepare(&format!("SELECT * FROM {view}")).unwrap();
             assert_eq!(q.column_names().collect::<Vec<_>>().join(" "), columns, "{view}");

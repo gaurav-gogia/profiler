@@ -1,5 +1,6 @@
 //! JSON documents. Changes that break readers must raise `SCHEMA_VERSION`. New keys do not, but
 //! belong into docs/schema.
+use crate::experiment::{Order, Reboot};
 use crate::host::Host;
 use crate::metrics::{Metric, Quality, Unit};
 use crate::platform::{Exit, Sample};
@@ -41,6 +42,11 @@ struct Run<'a> {
     /// Absent if it was not recorded.
     #[serde(skip_serializing_if = "Option::is_none")]
     boot: Option<JsonBoot<'a>>,
+    /// Absent if the run belongs to no experiment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    experiment: Option<JsonPlace<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    factors: Option<BTreeMap<&'a str, &'a str>>,
     /// Absent if no path was declared.
     #[serde(skip_serializing_if = "Option::is_none")]
     sizes: Option<&'a [PathSizes]>,
@@ -60,6 +66,19 @@ struct JsonBoot<'a> {
     /// `Position::boot_run` and `Position::boot_repeat`.
     run: Option<i64>,
     repeat: Option<i64>,
+}
+
+#[derive(Serialize)]
+struct JsonPlace<'a> {
+    id: i64,
+    name: &'a str,
+    order: Order,
+    /// As text: many readers round integers of this size.
+    seed: Option<String>,
+    reboot: Reboot,
+    position: i64,
+    block: Option<i64>,
+    repeated_later: bool,
 }
 
 #[derive(Serialize)]
@@ -146,6 +165,17 @@ fn view(r: &RunRecord, with_samples: bool) -> Run<'_> {
             run: r.position.and_then(|p| p.boot_run),
             repeat: r.position.and_then(|p| p.boot_repeat),
         }),
+        experiment: r.place.as_ref().map(|p| JsonPlace {
+            id: p.experiment,
+            name: &p.name,
+            order: p.order,
+            seed: p.seed.map(|s| s.to_string()),
+            reboot: p.reboot,
+            position: p.position,
+            block: p.block,
+            repeated_later: p.repeated_later,
+        }),
+        factors: r.place.as_ref().map(|_| r.factors.iter().map(|f| (f.name.as_str(), f.level.text.as_str())).collect()),
         sizes: (!r.sizes.is_empty()).then_some(&r.sizes),
         metrics: &r.metrics,
         warnings: &r.warnings,
@@ -207,6 +237,7 @@ struct JsonComparison {
     p_corrected: f64,
     detectable_pct: Option<f64>,
     verdict: &'static str,
+    paired: bool,
 }
 
 #[derive(Serialize)]
@@ -254,6 +285,7 @@ fn comparison(c: &Compared) -> JsonComparison {
         p_corrected: c.result.p_corrected,
         detectable_pct: e.detectable,
         verdict: c.result.verdict.as_str(),
+        paired: e.paired,
     }
 }
 

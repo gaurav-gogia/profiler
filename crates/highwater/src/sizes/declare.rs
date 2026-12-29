@@ -42,7 +42,14 @@ pub struct Declared {
     pub path: PathBuf,
 }
 
-fn is_name(s: &str) -> bool {
+impl Argument {
+    pub fn named(name: &str, path: PathBuf) -> Argument {
+        Argument { name: Some(name.into()), path }
+    }
+}
+
+/// Whether `{s}` can be a placeholder.
+pub fn is_name(s: &str) -> bool {
     s.starts_with(|c: char| c.is_ascii_alphabetic()) && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 

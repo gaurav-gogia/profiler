@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 const APPLICATION_ID: i32 = 0x4857_7472;
 
 /// Applied in order. The schema version of a store is the number of migrations it has seen.
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrations/0002.sql")];
+const MIGRATIONS: &[&str] =
+    &[include_str!("schema.sql"), include_str!("migrations/0002.sql"), include_str!("migrations/0003.sql")];
 pub(super) const VERSION: i32 = MIGRATIONS.len() as i32;
 
 /// An upgrade that happened when the store was opened.
@@ -196,17 +197,21 @@ mod tests {
 
     #[test]
     fn a_new_store_equals_an_upgraded_one() {
-        let dir = tempfile::tempdir().unwrap();
-        let (old, new) = (dir.path().join("old.db"), dir.path().join("new.db"));
-        migrate_with(&mut Connection::open(&old).unwrap(), &old, &MIGRATIONS[..1]).unwrap();
-        assert_eq!(version(&old), 1);
         let schema = |path: &Path| -> Vec<(String, Option<String>)> {
             let store = Store::create_or_open(path).unwrap();
             let mut q = store.db.prepare("SELECT name, sql FROM sqlite_schema ORDER BY name").unwrap();
             q.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect()
         };
-        assert_eq!(schema(&old), schema(&new));
-        assert!(!dir.path().join("new.db.v1.bak").exists());
+        let dir = tempfile::tempdir().unwrap();
+        let new = schema(&dir.path().join("new.db"));
+        for from in 1..MIGRATIONS.len() {
+            let old = dir.path().join(format!("old{from}.db"));
+            migrate_with(&mut Connection::open(&old).unwrap(), &old, &MIGRATIONS[..from]).unwrap();
+            assert_eq!(version(&old), from as i32);
+            assert_eq!(schema(&old), new, "from version {from}");
+            assert_eq!(version(&with_suffix(&old, &format!(".v{from}.bak"))), from as i32);
+        }
+        assert!(!files(&dir).iter().any(|name| name.starts_with("new.db.")));
     }
 
     #[test]

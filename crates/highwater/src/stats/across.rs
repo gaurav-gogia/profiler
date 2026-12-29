@@ -9,6 +9,10 @@ const FEWEST_RESAMPLES: usize = 1_000;
 /// SplitMix64. Resampling needs speed and a fixed seed, not unpredictability.
 pub struct Rng(u64);
 impl Rng {
+    pub fn new(seed: u64) -> Rng {
+        Rng(seed)
+    }
+
     pub fn below(&mut self, n: usize) -> usize {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
@@ -55,6 +59,12 @@ pub fn resampled(n: usize, mut statistic: impl FnMut(&mut Rng) -> f64) -> Vec<f6
 /// The range that holds the middle 95 % of sorted values.
 pub fn middle_95(sorted: &[f64]) -> (f64, f64) {
     (quantile(sorted, 0.025), quantile(sorted, 0.975))
+}
+
+/// Resampled medians of `v`, sorted.
+pub fn resampled_medians(v: &[f64]) -> Vec<f64> {
+    let mut buffer = Vec::new();
+    resampled(v.len(), |rng| resampled_median(v, rng, &mut buffer))
 }
 
 /// Resampled values of `median(b) / median(a)`, sorted.
@@ -107,8 +117,7 @@ pub fn summarize(v: &[f64]) -> Option<Summary> {
     } else {
         (0..n).filter(|&i| v[i] < q1 - reach || v[i] > q3 + reach).collect()
     };
-    let mut buffer = Vec::new();
-    let ci = (n > 1).then(|| middle_95(&resampled(n, |rng| resampled_median(v, rng, &mut buffer))));
+    let ci = (n > 1).then(|| middle_95(&resampled_medians(v)));
     Some(Summary { n, median: quantile(&s, 0.5), ci, mean, sd: deviation(v), min, max, outliers })
 }
 

@@ -5,7 +5,7 @@ use crate::metrics::{Def, Quality, Unit};
 use crate::platform::Exit;
 use crate::record::RunRecord;
 use crate::sizes::Size;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cell {
@@ -154,7 +154,7 @@ const SUMMARY: [&str; 13] = [
     "max",
     "quality",
 ];
-const CHANGE: [&str; 11] = [
+const CHANGE: [&str; 12] = [
     "baseline",
     "change_pct",
     "change_low_pct",
@@ -166,22 +166,19 @@ const CHANGE: [&str; 11] = [
     "p_corrected",
     "detectable_pct",
     "verdict",
+    "paired",
 ];
 
 /// The columns of `CHANGE` for one group and metric.
 fn change(d: &Dataset, def: &Def, group: usize) -> Vec<Cell> {
     let Some(baseline) = d.baseline else { return vec![Cell::Empty; CHANGE.len()] };
     let name = d.groups[baseline].name();
+    let only_verdict =
+        |text: &str| CHANGE.iter().map(|c| if *c == "verdict" { text.into() } else { Cell::Empty }).collect();
     if group == baseline {
-        let mut row = vec![Cell::Empty; CHANGE.len()];
-        row[CHANGE.len() - 1] = "baseline".into();
-        return row;
+        return only_verdict("baseline");
     }
-    let Some(c) = d.compared(def, group) else {
-        let mut row = vec![Cell::Empty; CHANGE.len()];
-        row[CHANGE.len() - 1] = "not compared".into();
-        return row;
-    };
+    let Some(c) = d.compared(def, group) else { return only_verdict("not compared") };
     let e = &c.evidence;
     vec![
         name.into(),
@@ -195,6 +192,7 @@ fn change(d: &Dataset, def: &Def, group: usize) -> Vec<Cell> {
         c.p_corrected.into(),
         e.detectable.into(),
         c.verdict.as_str().into(),
+        e.paired.into(),
     ]
 }
 
@@ -283,13 +281,15 @@ fn marks(r: &RunRecord) -> String {
 
 /// One observation per row, in base units.
 pub fn metrics(runs: &[RunRecord]) -> Table {
-    let mut table = Table::new([
-        "run", "group", "warmup", "label", "marks", "metric", "value", "unit", "quality", "source", "reason",
-    ]);
+    let placement = Placement::of(runs.iter());
+    let columns =
+        ["run", "group", "warmup", "label", "marks", "metric", "value", "unit", "quality", "source", "reason"];
+    let mut table = Table::new(columns.map(String::from).into_iter().chain(placement.columns()));
     for r in runs {
+        let place = placement.cells(r);
         for x in &r.metrics {
             let missing = x.quality == Quality::Unavailable;
-            table.rows.push(vec![
+            let mut row: Vec<Cell> = vec![
                 r.id.into(),
                 r.group.into(),
                 r.warmup.into(),
@@ -301,7 +301,9 @@ pub fn metrics(runs: &[RunRecord]) -> Table {
                 x.quality.as_str().into(),
                 (!missing).then_some(&*x.source).into(),
                 missing.then_some(&*x.source).into(),
-            ]);
+            ];
+            row.extend_from_slice(&place);
+            table.rows.push(row);
         }
     }
     table
@@ -433,6 +435,39 @@ pub fn context(r: &RunRecord) -> [Cell; 4] {
         r.position.and_then(|p| p.boot_run).into(),
         r.position.and_then(|p| p.boot_repeat).into(),
     ]
+}
+
+/// The very last columns: where runs stand in their experiments, and what was varied. There are
+/// none if no run belongs to an experiment.
+pub struct Placement<'a> {
+    factors: Option<Vec<&'a str>>,
+}
+
+impl<'a> Placement<'a> {
+    pub fn of(runs: impl Iterator<Item = &'a RunRecord> + Clone) -> Placement<'a> {
+        let names = || runs.clone().flat_map(|r| r.factors.iter().map(|f| f.name.as_str()));
+        let has_place = runs.clone().any(|r| r.place.is_some());
+        Placement { factors: has_place.then(|| names().collect::<BTreeSet<_>>().into_iter().collect()) }
+    }
+
+    pub fn columns(&self) -> Vec<String> {
+        let Some(factors) = &self.factors else { return Vec::new() };
+        let fixed = ["experiment", "experiment_name", "position", "block"].map(String::from);
+        fixed.into_iter().chain(factors.iter().map(|name| format!("factor.{name}"))).collect()
+    }
+
+    pub fn cells(&self, r: &RunRecord) -> Vec<Cell> {
+        let Some(factors) = &self.factors else { return Vec::new() };
+        let place = r.place.as_ref();
+        let mut row: Vec<Cell> = vec![
+            place.map(|p| p.experiment).into(),
+            place.map(|p| p.name.as_str()).into(),
+            place.map(|p| p.position).into(),
+            place.and_then(|p| p.block).into(),
+        ];
+        row.extend(factors.iter().map(|name| note(r.factors.iter().find(|f| f.name == *name).map(|f| &f.level.text))));
+        row
+    }
 }
 
 /// Keys of all annotations, sorted.

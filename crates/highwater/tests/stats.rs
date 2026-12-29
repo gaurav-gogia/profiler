@@ -47,6 +47,25 @@ fn trends_match_scipy() {
     }
 }
 
+#[test]
+fn rounds_match_scipy() {
+    for case in reference()["rounds"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let e = Evidence::paired(&numbers(&case["a"]), &numbers(&case["b"])).unwrap();
+        close(e.p, &case["p"], 1e-9, name);
+        let percent = |ratio: &Value| Value::from((ratio.as_f64().unwrap() - 1.0) * 100.0);
+        match case.get("ratio") {
+            Some(ratio) => {
+                close(e.change.unwrap(), &percent(ratio), 1e-9, name);
+                let (lo, hi) = e.ci.unwrap();
+                close(lo, &percent(&case["interval"][0]), 0.5, name);
+                close(hi, &percent(&case["interval"][1]), 0.5, name);
+            }
+            None => assert_eq!((e.change, e.ci), (None, None), "{name}"),
+        }
+    }
+}
+
 /// A fixed stream of skewed values, like running times: a floor with occasional long runs.
 struct Runs(u64);
 
@@ -58,6 +77,16 @@ impl Runs {
 
     fn group(&mut self, n: usize) -> Vec<f64> {
         (0..n).map(|_| 100.0 - 4.0 * self.uniform().ln()).collect()
+    }
+
+    /// The machine is up to 30 % slower in some rounds than in others.
+    fn speeds(&mut self, n: usize) -> Vec<f64> {
+        (0..n).map(|_| 1.0 + 0.3 * self.uniform()).collect()
+    }
+
+    /// Runs that were measured in rounds with these speeds.
+    fn in_rounds(&mut self, speeds: &[f64]) -> Vec<f64> {
+        self.group(speeds.len()).iter().zip(speeds).map(|(v, s)| v * s).collect()
     }
 }
 
@@ -81,6 +110,39 @@ fn identical_configurations_rarely_get_a_verdict() {
     assert!(wrong <= 22, "{wrong} of {experiments}");
     let uncorrected = false_verdicts(Correction::None, experiments);
     assert!(uncorrected > wrong, "{uncorrected} without and {wrong} with a correction");
+}
+
+#[test]
+fn rounds_find_more_without_more_false_verdicts() {
+    let mut runs = Runs(3);
+    let experiments = 1000;
+    // Without any difference, with 4 candidates and all tests corrected together.
+    let wrong = (0..experiments)
+        .filter(|_| {
+            let speeds = runs.speeds(10);
+            let baseline = runs.in_rounds(&speeds);
+            let evidence = (0..4).map(|_| Evidence::paired(&baseline, &runs.in_rounds(&speeds)).unwrap()).collect();
+            judge(evidence, 0.0, Correction::Holm).iter().any(|c| c.verdict != Verdict::Inconclusive)
+        })
+        .count();
+    // 5 % and two standard errors of this simulation.
+    assert!(wrong <= 64, "{wrong} of {experiments}");
+
+    // With a difference of 8 %.
+    let (mut together, mut apart, mut covered) = (0, 0, 0);
+    for _ in 0..experiments {
+        let speeds = runs.speeds(10);
+        let baseline = runs.in_rounds(&speeds);
+        let slower: Vec<f64> = runs.in_rounds(&speeds).iter().map(|v| v * 1.08).collect();
+        let found = |e: Evidence| judge(vec![e], 0.0, Correction::Holm)[0].verdict == Verdict::Higher;
+        let paired = Evidence::paired(&baseline, &slower).unwrap();
+        covered += usize::from(paired.ci.is_some_and(|(lo, hi)| lo <= 8.0 && 8.0 <= hi));
+        together += usize::from(found(paired));
+        apart += usize::from(found(Evidence::new(&baseline, &slower).unwrap()));
+    }
+    println!("false {wrong}, found by round {together}, found apart {apart}, covered {covered} of {experiments}");
+    assert!(together > 2 * apart, "{together} by round and {apart} apart");
+    assert!((910..=980).contains(&covered), "{covered} of {experiments}");
 }
 
 #[test]

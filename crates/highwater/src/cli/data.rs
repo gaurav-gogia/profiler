@@ -1,5 +1,5 @@
 //! Commands that work on stored runs.
-use super::query::{Filters, Include, LeftOut, SELECTORS, named};
+use super::query::{Filters, Include, LeftOut, Reason, SELECTORS, named};
 use super::{Failure, INTERNAL, Output, USAGE};
 use crate::export::xlsx::{self, WorkbookError};
 use crate::export::{self, json, table};
@@ -7,7 +7,7 @@ use crate::group::{self, Key};
 use crate::import::xlsx_legacy;
 use crate::metrics::{self, Def};
 use crate::platform::terminal_width;
-use crate::record::{MarkKind, RunRecord};
+use crate::record::RunRecord;
 use crate::report::redact::{HIDDEN, redact};
 use crate::report::tables::{self, Units};
 use crate::report::{self, Dataset, Excluded, Request, Set, Tested};
@@ -20,6 +20,9 @@ use clap::ValueEnum;
 use std::collections::HashMap;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+
+/// Smaller changes, in percent, rarely matter to anyone.
+pub const DEFAULT_MIN_EFFECT: f64 = 1.0;
 
 /// Show stored runs
 #[derive(clap::Args)]
@@ -45,7 +48,8 @@ pub struct CompareArgs {
     /// The baseline and one or more candidates; with --by the runs to split into groups
     #[arg(value_name = "RUNS")]
     runs: Vec<Selector>,
-    /// Compare groups of runs that share these: label, program, command, host, boot or note:KEY
+    /// Compare groups of runs that share these: label, program, command, host, boot, experiment,
+    /// factor:NAME or note:KEY
     #[arg(long, value_name = "KEY", value_delimiter = ',', requires = "baseline")]
     by: Vec<Key>,
     /// Group that the others are compared with, or a part of its name that no other group has
@@ -66,10 +70,10 @@ pub struct CompareArgs {
 #[derive(clap::Args)]
 pub struct Judging {
     /// Compare this metric, for example time.wall (repeatable). Fewer metrics need less evidence
-    #[arg(long, value_name = "ID", value_parser = metric)]
+    #[arg(long, value_name = "ID", value_parser = metrics::lookup)]
     metric: Vec<&'static Def>,
     /// Smallest change in percent that counts
-    #[arg(long, value_name = "PERCENT", default_value_t = 1.0, value_parser = percent)]
+    #[arg(long, value_name = "PERCENT", default_value_t = DEFAULT_MIN_EFFECT, value_parser = percent)]
     min_effect: f64,
     /// Correction for comparing many things at once
     #[arg(long, value_name = "METHOD", value_enum, default_value = "holm")]
@@ -99,13 +103,6 @@ fn percent(s: &str) -> Result<f64, String> {
     }
 }
 
-fn metric(s: &str) -> Result<&'static Def, String> {
-    metrics::find(s).ok_or_else(|| {
-        let near: Vec<_> = metrics::known().map(|d| d.id).filter(|id| id.contains(s.trim())).collect();
-        if near.is_empty() { "unknown metric".into() } else { format!("did you mean {}?", near.join(", ")) }
-    })
-}
-
 /// List stored runs, or count them in groups
 #[derive(clap::Args)]
 #[command(after_help = SELECTORS)]
@@ -113,7 +110,8 @@ pub struct ListArgs {
     /// Runs to list; all if omitted
     #[arg(value_name = "RUNS")]
     runs: Vec<Selector>,
-    /// Count and summarize runs that share these: label, program, command, host, boot or note:KEY
+    /// Count and summarize runs that share these: label, program, command, host, boot, experiment,
+    /// factor:NAME or note:KEY
     #[arg(long, value_name = "KEY", value_delimiter = ',')]
     by: Vec<Key>,
     #[command(flatten)]
@@ -149,7 +147,8 @@ pub struct ExportArgs {
     /// What a CSV file contains
     #[arg(long, value_name = "TABLE", value_enum, default_value = "runs")]
     table: CsvTable,
-    /// Groups for the statistics: label, program, command, host, boot or note:KEY.
+    /// Groups for the statistics: label, program, command, host, boot, experiment, factor:NAME or
+    /// note:KEY.
     /// Workbooks use command if omitted, JSON then has no statistics
     #[arg(long, value_name = "KEY", value_delimiter = ',')]
     by: Vec<Key>,
@@ -353,7 +352,7 @@ fn dataset(args: &ExportArgs, runs: &mut [RunRecord], verbose: bool) -> Result<D
     for r in runs.iter() {
         let named = r.id.is_some_and(|id| named.contains(&id));
         let warmup = (r.warmup && !args.filters.wants_warmups()).then_some("warmup");
-        match warmup.or(args.include.excludes(r).map(MarkKind::as_str)).filter(|_| !named) {
+        match warmup.or(args.include.excludes(r).map(Reason::as_str)).filter(|_| !named) {
             Some(reason) => excluded.push(Excluded { run: r.id, reason: reason.into() }),
             None => counted.push(r),
         }

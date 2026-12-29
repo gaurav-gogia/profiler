@@ -85,6 +85,37 @@ pub enum BootFilter {
     Repeat,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExperimentFilter {
+    Id(i64),
+    /// All experiments with this name.
+    Name(String),
+}
+
+impl FromStr for ExperimentFilter {
+    type Err = String;
+    fn from_str(s: &str) -> Result<ExperimentFilter, String> {
+        let number = s.strip_prefix('#').unwrap_or(s);
+        if number.is_empty() {
+            return Err("expected the name or the number of an experiment".into());
+        }
+        // The names of experiments never look like a number.
+        if number != s || number.bytes().all(|b| b.is_ascii_digit()) {
+            return number.parse().map(ExperimentFilter::Id).map_err(|_| format!("'{number}' is not a number"));
+        }
+        Ok(ExperimentFilter::Name(s.into()))
+    }
+}
+
+impl std::fmt::Display for ExperimentFilter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ExperimentFilter::Id(n) => write!(f, "{n}"),
+            ExperimentFilter::Name(name) => write!(f, "{name}"),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum Warmup {
     #[default]
@@ -109,6 +140,9 @@ pub struct Filter {
     /// The key must exist, and have this value if one is given.
     pub notes: Vec<(String, Option<String>)>,
     pub boot: Option<BootFilter>,
+    pub experiment: Option<ExperimentFilter>,
+    /// All of these, with the value as text.
+    pub factors: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -181,6 +215,19 @@ impl Conditions {
             Some(BootFilter::First) => c.add("v.boot_repeat = 1", []),
             Some(BootFilter::Repeat) => c.add("v.boot_repeat > 1", []),
         }
+        let of_experiment = "SELECT run_id FROM experiment_runs WHERE experiment_id";
+        match &filter.experiment {
+            None => {}
+            Some(ExperimentFilter::Id(n)) => c.add(format!("runs.id IN ({of_experiment} = ?)"), [(*n).into()]),
+            Some(ExperimentFilter::Name(name)) => {
+                let named = "SELECT id FROM experiments WHERE name = ?";
+                c.add(format!("runs.id IN ({of_experiment} IN ({named}))"), [name.clone().into()]);
+            }
+        }
+        for (name, value) in &filter.factors {
+            let sql = "runs.id IN (SELECT run_id FROM factors WHERE name = ? AND value = ?)";
+            c.add(sql, [name.clone().into(), value.clone().into()]);
+        }
         c
     }
 
@@ -244,6 +291,20 @@ mod tests {
         }
         for wrong in ["", "#x", "group:x", "9..3", "99999999999999999999", "1..99999999999999999999"] {
             assert!(wrong.parse::<Selector>().is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn experiments_by_name_or_number() {
+        for (text, expected) in [
+            ("3", ExperimentFilter::Id(3)),
+            ("#3", ExperimentFilter::Id(3)),
+            ("dues-3", ExperimentFilter::Name("dues-3".into())),
+        ] {
+            assert_eq!(text.parse(), Ok(expected), "{text}");
+        }
+        for wrong in ["", "#", "#x", "99999999999999999999"] {
+            assert!(wrong.parse::<ExperimentFilter>().is_err(), "{wrong}");
         }
     }
 

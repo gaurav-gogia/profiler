@@ -81,7 +81,7 @@ pub fn groups(w: &mut impl Write, runs: &[RunRecord], keys: &[Key], width: usize
         .zip(group::names(&groups))
         .map(|(g, names)| {
             let count = |f: &dyn Fn(&RunRecord) -> bool| g.runs.iter().filter(|r| f(r)).count();
-            let used: Vec<_> = g.runs.iter().filter(|r| !r.warmup && r.marks.is_empty()).collect();
+            let used: Vec<_> = g.runs.iter().filter(|r| r.counts()).collect();
             let boots: BTreeSet<_> = g.runs.iter().filter_map(|r| r.boot.as_ref()?.id.as_ref()).collect();
             // Two different definitions of running time must not end up in one median.
             let wall = [m::TIME_WALL, m::LEGACY_TIME]
@@ -142,11 +142,16 @@ pub fn list(w: &mut impl Write, runs: &[RunRecord], width: usize) -> io::Result<
             for mark in &r.marks {
                 state = format!("{state}, {}", mark.mark.as_str());
             }
+            if r.repeated_later() {
+                state += ", repeated later";
+            }
+            // Runs of an experiment have no label, and their factors tell them apart.
+            let label = r.label.clone().unwrap_or_else(|| r.factor_text());
             vec![
                 format!("#{}", r.id.unwrap_or(0)),
                 r.group.unwrap_or(0).to_string(),
                 time.replace('T', " "),
-                fit(r.label.as_deref().unwrap_or("-"), 20),
+                fit(if label.is_empty() { "-" } else { &label }, 20),
                 show([m::TIME_WALL, m::LEGACY_TIME]),
                 show([m::CPU_TOTAL, m::CPU_TOTAL]),
                 show([m::MEM_CGROUP_PEAK, m::RSS_TREE_PEAK]),
@@ -325,6 +330,10 @@ fn explanations(d: &Dataset) -> Vec<String> {
                 format!("{tests} tests without a correction: about 1 in 20 finds a difference where none is")
             }
         });
+    }
+    if evidence.iter().any(|e| e.paired) {
+        let which = if evidence.iter().all(|e| e.paired) { "" } else { "some runs were " };
+        out.push(format!("{which}compared round by round; the change is the median of all rounds, not of the medians"));
     }
     out.push(format!(
         "a verdict needs a change of at least {} % that both the interval and a rank test support",

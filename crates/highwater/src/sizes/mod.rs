@@ -10,7 +10,7 @@ mod system;
 #[path = "windows.rs"]
 mod system;
 
-pub use declare::{Argument, Declared, Role, argument, declare};
+pub use declare::{Argument, Declared, Role, argument, declare, is_name};
 pub use derive::{PathSizes, input_key, metrics, warnings};
-pub use expand::expand;
+pub use expand::{Replacement, expand, replacements};
 pub use scan::{Kind, Size, State, scan};

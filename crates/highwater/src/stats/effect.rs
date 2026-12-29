@@ -26,8 +26,9 @@ fn delta(a: &Counts, b: &Counts, pairs: f64) -> f64 {
     sum as f64 / pairs
 }
 
-/// `None` if a side is empty.
-pub fn cliffs_delta(a: &[f64], b: &[f64]) -> Option<Delta> {
+/// `None` if a side is empty. `paired` means that `a[i]` and `b[i]` belong together, so they are
+/// also drawn together for the interval.
+pub fn cliffs_delta(a: &[f64], b: &[f64], paired: bool) -> Option<Delta> {
     if a.is_empty() || b.is_empty() {
         return None;
     }
@@ -47,8 +48,15 @@ pub fn cliffs_delta(a: &[f64], b: &[f64]) -> Option<Delta> {
     count(&mut in_a, &mut a.iter().copied());
     count(&mut in_b, &mut b.iter().copied());
     let value = delta(&in_a, &in_b, pairs);
+    let mut drawn = vec![0; a.len()];
     let ci = (a.len() > 1 && b.len() > 1).then(|| {
         middle_95(&resampled(a.len().max(b.len()), |rng| {
+            if paired {
+                drawn.iter_mut().for_each(|i| *i = rng.below(a.len()));
+                count(&mut in_a, &mut drawn.iter().map(|&i| a[i]));
+                count(&mut in_b, &mut drawn.iter().map(|&i| b[i]));
+                return delta(&in_a, &in_b, pairs);
+            }
             count(&mut in_a, &mut (0..a.len()).map(|_| a[rng.below(a.len())]));
             count(&mut in_b, &mut (0..b.len()).map(|_| b[rng.below(b.len())]));
             delta(&in_a, &in_b, pairs)
@@ -64,11 +72,11 @@ mod tests {
 
     #[test]
     fn complete_separation_is_one() {
-        let d = cliffs_delta(&[1.0, 2.0, 3.0], &[4.0, 5.0]).unwrap();
+        let d = cliffs_delta(&[1.0, 2.0, 3.0], &[4.0, 5.0], false).unwrap();
         assert_eq!((d.value, d.ci), (1.0, Some((1.0, 1.0))));
-        assert_eq!(cliffs_delta(&[4.0], &[1.0, 2.0]).unwrap(), Delta { value: -1.0, ci: None });
-        assert_eq!(cliffs_delta(&[7.0; 5], &[7.0; 5]).unwrap().value, 0.0);
-        assert_eq!(cliffs_delta(&[], &[1.0]), None);
+        assert_eq!(cliffs_delta(&[4.0], &[1.0, 2.0], false).unwrap(), Delta { value: -1.0, ci: None });
+        assert_eq!(cliffs_delta(&[7.0; 5], &[7.0; 5], true).unwrap().value, 0.0);
+        assert_eq!(cliffs_delta(&[], &[1.0], false), None);
     }
 
     proptest! {
@@ -82,7 +90,7 @@ mod tests {
             let pairs = || a.iter().flat_map(|x| b.iter().map(move |y| (x, y)));
             let (above, below) = (pairs().filter(|(x, y)| y > x).count(), pairs().filter(|(x, y)| y < x).count());
             let expected = (above as f64 - below as f64) / (a.len() * b.len()) as f64;
-            let found = cliffs_delta(&f(&a), &f(&b)).unwrap();
+            let found = cliffs_delta(&f(&a), &f(&b), a.len() == b.len()).unwrap();
             prop_assert!((found.value - expected).abs() < 1e-12);
             if let Some((lo, hi)) = found.ci {
                 prop_assert!(-1.0 <= lo && lo <= hi && hi <= 1.0);

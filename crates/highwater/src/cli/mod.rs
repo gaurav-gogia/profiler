@@ -1,4 +1,5 @@
 //! Command line interface.
+mod bench;
 mod calibrate;
 mod data;
 mod doctor;
@@ -15,6 +16,9 @@ use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
+
+/// In the current directory.
+const DEFAULT_STORE: &str = "highwater.db";
 
 /// Measures the CPU, memory, threads and IO of a program and everything it starts.
 #[derive(Parser)]
@@ -33,7 +37,7 @@ struct Cli {
     #[arg(short, long, global = true, conflicts_with = "verbose")]
     quiet: bool,
     /// Result store
-    #[arg(long, global = true, value_name = "FILE", default_value = "highwater.db")]
+    #[arg(long, global = true, value_name = "FILE", default_value = DEFAULT_STORE)]
     store: PathBuf,
     #[command(subcommand)]
     command: Commands,
@@ -49,6 +53,7 @@ enum Color {
 #[derive(Subcommand)]
 enum Commands {
     Run(Box<run::RunArgs>),
+    Bench(bench::BenchArgs),
     Show(data::ShowArgs),
     Compare(data::CompareArgs),
     List(data::ListArgs),
@@ -123,6 +128,7 @@ pub const TIMEOUT: u8 = 124;
 pub const INTERNAL: u8 = 125;
 pub const NOT_EXECUTABLE: u8 = 126;
 pub const NOT_FOUND: u8 = 127;
+pub const INTERRUPTED: u8 = 130;
 pub const USAGE: u8 = 2;
 
 impl From<Error> for Failure {
@@ -192,6 +198,7 @@ pub fn main() -> ExitCode {
     let output = Output { glyphs: Glyphs::new(cli.ascii), verbose: cli.verbose, quiet: cli.quiet, store: cli.store };
     let result: Result<i32, Failure> = match cli.command {
         Commands::Run(args) => run::run(*args, &output),
+        Commands::Bench(args) => bench::bench(args, &output),
         Commands::Show(args) => data::show(args, &output).map(i32::from),
         Commands::Compare(args) => data::compare(args, &output).map(i32::from),
         Commands::List(args) => data::list(args, &output).map(i32::from),
