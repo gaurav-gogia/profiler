@@ -12,6 +12,7 @@
 ### Added
 
 - `bench` runs an experiment from a benchmark file: every combination of the listed values, in alternating or random order, with a cleanup command before each run. It continues after a failure, Ctrl-C or a reboot, and `--dry-run` shows the plan. See [docs/benchmarking.md](docs/benchmarking.md).
+- `report` writes one HTML file with charts, comparisons, warnings, methods, machines and commands. It works offline, has no scripts, and has a dark and a print version. With `-f svg` it writes every chart to its own file. `--by`, `--baseline`, `--metric`, `--redact` and the filters work as in `export`. The charts are explained in [docs/methodology.md](docs/methodology.md#charts).
 - Runs of an experiment are compared round by round, which finds smaller differences on a machine whose speed varies. A warning says so if that is not possible. See [docs/methodology.md](docs/methodology.md#comparing-round-by-round).
 - `--experiment` and `--factor` select runs of experiments, and `--by factor:NAME` groups them. They work with every command that has filters.
 - `run --input` and `run --output` measure the size of files and folders before and after each run. Reports, `compare` and exports get output growth, ratio to the input, input per second, CPU time per input and more. See [docs/metrics.md](docs/metrics.md#sizes-of-inputs-and-outputs).
@@ -20,7 +21,7 @@
 - `mark` marks runs as `faulty` or `stale`. Marked runs stay in the store, but `show` and `compare` leave them out unless `--include` is given, and say how many.
 - `tag` adds and removes tags.
 - `mark`, `tag` and `annotate` change many runs at once. `--dry-run` lists the runs first.
-- `list`, `show`, `compare` and `export` share the same filters: `--program`, `--label`, `--tag`, `--since`, `--until`, `--host`, `--exit`, `--note`, `--boot` and `--warmup`.
+- `list`, `show`, `compare`, `report` and `export` share the same filters: `--program`, `--label`, `--tag`, `--since`, `--until`, `--host`, `--exit`, `--note`, `--boot` and `--warmup`.
 - Several runs can be selected at once, also as a range such as `40..57`.
 - `list --by` counts and summarizes runs by label, program, command, host, boot or note.
 - Every run records which boot of the machine it belongs to. `run` warns if the same command already ran since the last reboot, and `--require-fresh-boot` refuses to start.

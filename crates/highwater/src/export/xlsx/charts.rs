@@ -1,6 +1,7 @@
 //! Native charts that can be edited in Excel. The numbers of every chart stand next to it, so it
 //! can be read without colors.
 use super::{XlsxError, text};
+use crate::chart::COLORS;
 use crate::metrics::{self as m, Def};
 use crate::record::RunRecord;
 use crate::report::Dataset;
@@ -16,14 +17,14 @@ use std::collections::HashMap;
 const NAME: &str = "Charts";
 pub const SAMPLES: &str = "Samples";
 
-/// Okabe and Ito, Color Universal Design, 2008. Each color has its own marker and dash.
+/// The colors of the report. Each has its own marker and dash.
 const STYLES: [(&str, ChartMarkerType, ChartLineDashType); 6] = [
-    ("#0072B2", ChartMarkerType::Circle, ChartLineDashType::Solid),
-    ("#D55E00", ChartMarkerType::Square, ChartLineDashType::Dash),
-    ("#009E73", ChartMarkerType::Triangle, ChartLineDashType::RoundDot),
-    ("#CC79A7", ChartMarkerType::Diamond, ChartLineDashType::LongDash),
-    ("#E69F00", ChartMarkerType::Star, ChartLineDashType::DashDot),
-    ("#56B4E9", ChartMarkerType::X, ChartLineDashType::LongDashDot),
+    (COLORS[0], ChartMarkerType::Circle, ChartLineDashType::Solid),
+    (COLORS[1], ChartMarkerType::Square, ChartLineDashType::Dash),
+    (COLORS[2], ChartMarkerType::Triangle, ChartLineDashType::RoundDot),
+    (COLORS[3], ChartMarkerType::Diamond, ChartLineDashType::LongDash),
+    (COLORS[4], ChartMarkerType::Star, ChartLineDashType::DashDot),
+    (COLORS[5], ChartMarkerType::X, ChartLineDashType::LongDashDot),
 ];
 const GRID: &str = "#D9D9D9";
 const INK: &str = "#404040";

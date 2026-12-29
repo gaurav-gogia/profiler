@@ -234,7 +234,7 @@ pub fn show(args: ShowArgs, output: &Output) -> Result<u8, Failure> {
     Ok(0)
 }
 
-fn usage(message: String, hint: &str) -> Failure {
+pub fn usage(message: String, hint: &str) -> Failure {
     Failure { message, hint: Some(hint.into()), code: USAGE }
 }
 
@@ -344,9 +344,20 @@ pub fn list(args: ListArgs, output: &Output) -> Result<u8, Failure> {
     Ok(0)
 }
 
-/// The statistics of an export. All selected runs are exported, but not all of them count.
-fn dataset(args: &ExportArgs, runs: &mut [RunRecord], verbose: bool) -> Result<Dataset, Failure> {
-    let named = named(runs, &args.runs);
+/// What a file with statistics was asked for.
+pub struct Analysis<'a> {
+    pub runs: &'a [Selector],
+    pub filters: &'a Filters,
+    pub include: &'a Include,
+    pub by: &'a [Key],
+    pub baseline: Option<&'a str>,
+    pub judging: &'a Judging,
+    pub redact: bool,
+}
+
+/// The statistics of an export or report. All selected runs are in it, but not all of them count.
+pub fn dataset(args: &Analysis, runs: &mut [RunRecord], verbose: bool) -> Result<Dataset, Failure> {
+    let named = named(runs, args.runs);
     let mut excluded = Vec::new();
     let mut counted = Vec::new();
     for r in runs.iter() {
@@ -357,10 +368,10 @@ fn dataset(args: &ExportArgs, runs: &mut [RunRecord], verbose: bool) -> Result<D
             None => counted.push(r),
         }
     }
-    let keys = if args.by.is_empty() { &[Key::Command][..] } else { &args.by };
+    let keys = if args.by.is_empty() { &[Key::Command][..] } else { args.by };
     let groups = group::group(counted, keys);
     let full_names = group::names(&groups);
-    let baseline = args.baseline.as_deref().map(|wanted| baseline(&full_names, wanted)).transpose()?;
+    let baseline = args.baseline.map(|wanted| baseline(&full_names, wanted)).transpose()?;
     let names = if args.redact { group::redacted_names(&groups, keys) } else { full_names };
     let members: Vec<Vec<Option<i64>>> = groups.iter().map(|g| g.runs.iter().map(|r| r.id).collect()).collect();
 
@@ -374,7 +385,7 @@ fn dataset(args: &ExportArgs, runs: &mut [RunRecord], verbose: bool) -> Result<D
         .map(|(names, ids)| Set { names, runs: ids.iter().map(|id| by_id[id]).collect() })
         .collect();
     Ok(report::build(Request {
-        selection: if args.redact { HIDDEN.into() } else { args.filters.describe(&args.runs) },
+        selection: if args.redact { HIDDEN.into() } else { args.filters.describe(args.runs) },
         headings: keys.iter().map(|k| k.heading().to_string()).collect(),
         sets,
         baseline,
@@ -415,7 +426,16 @@ pub fn export(args: ExportArgs, output: &Output) -> Result<u8, Failure> {
         Format::Xlsx => true,
     };
     let data = if with_statistics {
-        Some(dataset(&args, &mut runs, output.verbose)?)
+        let analysis = Analysis {
+            runs: &args.runs,
+            filters: &args.filters,
+            include: &args.include,
+            by: &args.by,
+            baseline: args.baseline.as_deref(),
+            judging: &args.judging,
+            redact: args.redact,
+        };
+        Some(dataset(&analysis, &mut runs, output.verbose)?)
     } else {
         if args.redact {
             runs.iter_mut().for_each(redact);

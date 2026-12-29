@@ -2,19 +2,9 @@
 #[allow(dead_code)]
 mod common;
 use calamine::{Data, Reader, Xlsx, open_workbook};
-use common::{Lab, cells, error};
+use common::{Lab, cells, error, two_configurations};
 use serde_json::{Value, json};
 use std::time::Duration;
-
-/// Two configurations with six runs each, one of them faulty, and a warmup.
-fn two_configurations() -> Lab {
-    let lab = Lab::new();
-    std::fs::write(lab.path("in.bin"), vec![7u8; 5000]).unwrap();
-    lab.run(&["-q", "-n", "6", "--warmup", "1", "-l", "short", "--input", "in.bin"], &["sleep", "20"]);
-    lab.run(&["-q", "-n", "6", "-l", "long"], &["sleep", "120"]);
-    lab.call(&["mark", "faulty", "3", "--reason", "busy"]);
-    lab
-}
 
 fn parsed(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|e| panic!("{e}: {text}"))
@@ -386,6 +376,13 @@ fn redaction_reaches_every_format() {
         for (sheet, range) in book.worksheets() {
             let found = range.used_cells().find(|(_, _, c)| c.to_string().contains(SECRET));
             assert!(found.is_none(), "{sheet}: {found:?}");
+        }
+        // The filters of a report are shown in it, and can hold secrets as well.
+        let html = lab.call(&["report", "--redact", "--by", by, "--program", "workloads"]);
+        assert!(!html.contains(SECRET) && !html.contains("--program") && html.contains("kept"), "{html}");
+        lab.call(&["report", "--redact", "--by", by, "-f", "svg", "-o", by]);
+        for file in std::fs::read_dir(lab.path(by)).unwrap() {
+            assert!(!std::fs::read_to_string(file.unwrap().path()).unwrap().contains(SECRET), "{by}");
         }
     }
     for table in ["runs", "metrics", "samples", "sizes", "summary"] {

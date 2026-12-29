@@ -451,9 +451,9 @@ fn quoted(text: &str) -> Option<String> {
     text.chars().all(safe).then(|| format!("\"{text}\""))
 }
 
-/// The command that writes the whole experiment to a workbook.
-fn export_command(file: &Benchmark, id: i64, output: &Output) -> Option<String> {
-    let mut words = vec!["highwater export --experiment".to_string(), id.to_string()];
+/// Options with which `export` and `report` show the whole experiment.
+fn options_for_all(file: &Benchmark, id: i64, output: &Output) -> Option<String> {
+    let mut words = vec![format!("--experiment {id}")];
     let factors = &file.configurations[0].factors;
     if !factors.is_empty() {
         let keys = factors.iter().map(|f| format!("factor:{}", f.name)).collect::<Vec<_>>().join(",");
@@ -468,7 +468,6 @@ fn export_command(file: &Benchmark, id: i64, output: &Output) -> Option<String> 
     if output.store != Path::new(super::DEFAULT_STORE) {
         words.push(format!("--store {}", quoted(output.store.to_str()?)?));
     }
-    words.push("-f xlsx -o results.xlsx".into());
     Some(words.join(" "))
 }
 
@@ -520,8 +519,9 @@ fn results(file: &Benchmark, id: i64, store: &Store, output: &Output) -> Result<
         ),
         None => print(true, |w, layout| overview::repetitions(w, &runs, &notes, layout), output),
     }
-    if let Some(command) = export_command(file, id, output) {
-        output.note(format_args!("for a workbook: {command}"));
+    if let Some(options) = options_for_all(file, id, output) {
+        output.note(format_args!("for a workbook: highwater export {options} -f xlsx -o results.xlsx"));
+        output.note(format_args!("for a report: highwater report {options} -o report.html"));
     }
     Ok(())
 }
@@ -578,14 +578,13 @@ mod tests {
     }
 
     #[test]
-    fn the_export_command_can_be_pasted() {
+    fn the_shown_options_can_be_pasted() {
         let output = |store: &str| Output { glyphs: ASCII, verbose: false, quiet: false, store: store.into() };
-        let command = |file: &Benchmark, store| export_command(file, 3, &output(store));
+        let command = |file: &Benchmark, store| options_for_all(file, 3, &output(store));
         let two = file("baseline = { n = \"-a b\", k = 1 }\nprimary = [\"time.wall\"]", "n = [\"-a b\"]\nk = [1, 2]");
         assert_eq!(
             command(&two, "highwater.db").unwrap(),
-            "highwater export --experiment 3 --by factor:n,factor:k --baseline=\"-a b, 1\" --metric time.wall -f xlsx \
-             -o results.xlsx"
+            "--experiment 3 --by factor:n,factor:k --baseline=\"-a b, 1\" --metric time.wall"
         );
         assert!(command(&two, "my store.db").unwrap().contains("--store \"my store.db\""));
         assert_eq!(command(&two, "$(id).db"), None);

@@ -87,6 +87,12 @@ fn ten_thousand_runs_stay_usable() {
         timed(&lab, &[&["export", "-f", format, "-o", file], &by[..]].concat(), limit);
         println!("{:>18} bytes in {file}", std::fs::metadata(lab.path(file)).unwrap().len());
     }
+    for (file, by) in [("few.html", &few), ("many.html", &many)] {
+        timed(&lab, &[&["report", "-o", file], &by[..]].concat(), limit);
+        let size = std::fs::metadata(lab.path(file)).unwrap().len();
+        println!("{size:>18} bytes in {file}");
+        assert!(size < 10_000_000, "a browser must be able to show {file} with {size} bytes");
+    }
     assert_eq!(common::cells(&lab.path("out.xlsx"), "Runs").len() as u64, RUNS + 1);
     let groups: std::collections::BTreeSet<_> =
         common::cells(&lab.path("out.xlsx"), "Summary").iter().map(|row| row[0].to_string()).collect();
@@ -124,4 +130,7 @@ fn the_longest_time_series_can_be_exported() {
     assert!(largest.unwrap().starts_with("8.58"), "the peak of one sample must survive");
     let checks = common::cells(&lab.path("out.xlsx"), "Checks").concat();
     assert!(checks.iter().any(|c| c.to_string().contains("time series were shortened")));
+
+    let html = timed(&lab, &["report"], limit);
+    assert!(html.contains("RSS, tree over time") && html.len() < 1_000_000, "{} bytes", html.len());
 }

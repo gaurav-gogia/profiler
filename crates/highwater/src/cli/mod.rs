@@ -6,6 +6,7 @@ mod doctor;
 mod marks;
 mod measure;
 mod query;
+mod report;
 mod run;
 
 use crate::platform::Error;
@@ -58,6 +59,7 @@ enum Commands {
     Compare(data::CompareArgs),
     List(data::ListArgs),
     Export(data::ExportArgs),
+    Report(report::ReportArgs),
     Import(data::ImportArgs),
     Annotate(marks::AnnotateArgs),
     Mark(marks::MarkArgs),
@@ -203,6 +205,7 @@ pub fn main() -> ExitCode {
         Commands::Compare(args) => data::compare(args, &output).map(i32::from),
         Commands::List(args) => data::list(args, &output).map(i32::from),
         Commands::Export(args) => data::export(args, &output).map(i32::from),
+        Commands::Report(args) => report::report(args, &output).map(i32::from),
         Commands::Import(args) => data::import(args, &output).map(i32::from),
         Commands::Annotate(args) => marks::annotate(args, &output).map(i32::from),
         Commands::Mark(args) => marks::mark(args, &output).map(i32::from),

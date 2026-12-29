@@ -112,6 +112,7 @@ highwater run --json result.json -- ./program
 | `bench`       | Run an experiment that a file describes                   |
 | `compare`     | Compare sets of stored runs with a baseline               |
 | `list`        | List stored runs, or count them in groups                 |
+| `report`      | Write a report with charts as an HTML page or SVG files   |
 | `export`      | Write runs as JSON, CSV, Markdown or an Excel workbook    |
 | `import`      | Read a workbook written by the older `profiler.py`        |
 | `annotate`    | Add notes to stored runs                                  |
@@ -243,7 +244,19 @@ links and unreadable folders are counted.
 
 ## Share the results
 
-One command writes a workbook with everything known about a program:
+To show the results to other people, write a report:
+
+```sh
+highwater report --program xz --by label --baseline level-6 -o xz.html
+```
+
+It is one HTML file that every browser opens without a network, and that prints
+well. It has charts of every run, the comparison with the baseline, CPU and
+memory over time, all warnings, the machine, the commands and a description of
+the methods. It contains no scripts. For a paper or slides, `-f svg -o charts`
+writes each chart to its own file.
+
+To work with the numbers, write a workbook with everything known about a program:
 
 ```sh
 highwater export --program xz --by label --baseline level-6 --samples -f xlsx -o xz.xlsx
@@ -270,8 +283,9 @@ highwater export --print-schema                               # describes the JS
 All formats show the same numbers, and the same runs always give the same file.
 
 Commands and paths can contain names and passwords. `--redact` hides arguments,
-folders, declared paths and names of environment variables. Labels, tags and
-notes stay, so read them before you share a file.
+folders, declared paths and names of environment variables, in reports and in
+exports. Labels, tags, notes and the title stay, so read them before you share a
+file.
 
 ## Keep results clean
 
@@ -312,8 +326,8 @@ $ highwater list --by command
  First: runs that were the first of their command, or on their declared input, since the machine was booted
 ```
 
-The same filters work for `list`, `show`, `compare`, `export`, `mark`, `tag` and
-`annotate`, for example `--program`, `--since`, `--exit failed` or `--boot first`.
+The same filters work for `list`, `show`, `compare`, `report`, `export`, `mark`,
+`tag` and `annotate`, for example `--program`, `--since`, `--exit failed` or `--boot first`.
 
 ## Reading the report
 

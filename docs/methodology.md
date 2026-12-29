@@ -244,6 +244,22 @@ This section is about groups that are compared as a whole. Simulated on 2026-12-
 - Compare runs from one machine, one version of `highwater`, one backend and one interval. `compare` warns if they differ.
 - Runs of the baseline followed by runs of the candidate cannot tell a slower program from a machine that became slower. Alternate between them, for example with [`highwater bench`](benchmarking.md).
 
+## Charts
+
+`highwater report` draws these charts. The numbers come from the same calculation as the exports, and every chart states its run counts, its units and the meaning of its marks.
+
+| Chart | Shows | Rules |
+|---|---|---|
+| By group | Every run as a dot, below it the median with its 95 % interval | Dots are moved up and down a little, so that equal runs do not hide each other. At most 40 groups |
+| Trade-off | The medians of the first two main metrics against each other | From 2 to 6 groups |
+| Over time | CPU, resident memory, bytes read and written of the repeated runs, with their median | At most 6 groups and 30 runs of each, spread evenly over the group |
+| Order | Every run by its position in time, with a ring around the first run since boot | From 3 runs and up to 6 groups |
+
+- **Axes start at zero** if the smallest value is at most half of the largest. Otherwise they start higher, and the chart says so. An axis covers at least 2 % of its values, because the noise between nearly equal runs would otherwise fill the whole chart.
+- **Values over time** are rates over windows of at least 100 ms, except for memory. A line has at most 300 points, and keeps the smallest and the largest value of each stretch.
+- **The median over time** divides the length of the longest run into 150 parts. In each part it is the median of the means of the runs that were still going. It ends when fewer than half of the runs were left, because it would then describe only the slow ones. It is a guide for the eye, not a statistical test.
+- **Colors** are those of Okabe and Ito, which people with a color vision deficiency can tell apart. Every color also has its own shape.
+
 ## Large stores
 
 Measured on 2026-12-29 on Windows 11 with 16 logical CPUs and a store of 10,000 runs:
@@ -254,6 +270,8 @@ Measured on 2026-12-29 on Windows 11 with 16 logical CPUs and a store of 10,000 
 | `export -f csv` | 2.1 s | 170 MiB |
 | `export -f json --by label`, 5 groups | 3.9 s | 280 MiB |
 | `export -f xlsx --by label`, 5 groups | 9.2 s | 1.1 GiB |
+
+A report for the same runs takes 9 to 20 s and has 2 to 4 MB. Its tables show at most 1000 rows and say so.
 
 Groups of more than 1000 runs are resampled less often, but at least 1000 times. A run never stores more than 131,072 samples: if a run is longer, the sampler keeps every second sample and halves its rate. A workbook contains at most 2000 points per time series unless `--samples-per-run` says otherwise. The smallest and the largest value of each stretch are kept, and the sheet `Checks` says that points were left out.
 

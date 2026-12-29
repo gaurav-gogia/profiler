@@ -5,7 +5,7 @@ use crate::metrics::{self as m, Metric, Quality};
 use crate::platform::Exit;
 use crate::record::RunRecord;
 use crate::report::series::{self, Series};
-use crate::sizes::{Size, State};
+use crate::sizes::{PathSizes, Size, State};
 use crate::stats::series::window_rates;
 use anstyle::Style;
 use std::io::{self, Write};
@@ -63,6 +63,26 @@ pub fn exit_text(exit: Exit) -> String {
         Exit::Code(c) if !(-0xffff..=0xffff).contains(&c) => format!("exit {:#010X}", c as u32).replace('X', "x"),
         Exit::Code(c) => format!("exit {c}"),
         Exit::Signal(s) => format!("killed by signal {s}"),
+    }
+}
+
+pub fn size_text(s: &Size) -> String {
+    match (s.state, s.logical_bytes) {
+        (State::Missing, _) => "missing".into(),
+        (State::Partial, Some(b)) => format!("over {}", units::bytes(b as f64)),
+        (_, Some(b)) => units::bytes(b as f64),
+        (_, None) => "n/a".into(),
+    }
+}
+
+/// How much a declared path grew or shrank.
+pub fn growth_text(p: &PathSizes) -> String {
+    match (p.before.logical_bytes, p.after.logical_bytes) {
+        _ if [p.before.state, p.after.state].contains(&State::Partial) => "n/a".into(),
+        (Some(a), Some(b)) if a == b => "-".into(),
+        (Some(a), Some(b)) if b > a => format!("+{}", units::bytes((b - a) as f64)),
+        (Some(a), Some(b)) => format!("-{}", units::bytes((a - b) as f64)),
+        _ => "n/a".into(),
     }
 }
 
@@ -240,24 +260,10 @@ impl Report<'_> {
         }
         // Narrow terminals have no room for the path. Its name is enough there.
         let room = layout.width.checked_sub(OTHER_COLUMNS).filter(|room| *room >= 12);
-        let total = |s: &Size| match (s.state, s.logical_bytes) {
-            (State::Missing, _) => "missing".into(),
-            (State::Partial, Some(b)) => format!("over {}", units::bytes(b as f64)),
-            (_, Some(b)) => units::bytes(b as f64),
-            (_, None) => "n/a".into(),
-        };
         let rows: Vec<Vec<String>> = run
             .sizes
             .iter()
             .map(|p| {
-                let incomplete = [p.before.state, p.after.state].contains(&State::Partial);
-                let change = match (p.before.logical_bytes, p.after.logical_bytes) {
-                    _ if incomplete => "n/a".into(),
-                    (Some(a), Some(b)) if a == b => "-".into(),
-                    (Some(a), Some(b)) if b > a => format!("+{}", units::bytes((b - a) as f64)),
-                    (Some(a), Some(b)) => format!("-{}", units::bytes((a - b) as f64)),
-                    _ => "n/a".into(),
-                };
                 let files = p.after.logical_bytes.map_or("n/a".into(), |_| units::count(p.after.files as f64));
                 let name =
                     if p.name == p.role.as_str() { p.name.clone() } else { format!("{} {}", p.role.as_str(), p.name) };
@@ -266,7 +272,7 @@ impl Report<'_> {
                     let shown = run.cwd.as_ref().and_then(|dir| Path::new(&p.path).strip_prefix(dir).ok());
                     fit(&shown.map_or(p.path.clone(), |s| s.display().to_string()), room.min(40))
                 }));
-                row.extend([total(&p.before), total(&p.after), change, files]);
+                row.extend([size_text(&p.before), size_text(&p.after), growth_text(p), files]);
                 row
             })
             .collect();
@@ -307,7 +313,7 @@ impl Report<'_> {
 mod tests {
     use super::*;
     use crate::platform::Sample;
-    use crate::sizes::{PathSizes, Role};
+    use crate::sizes::Role;
     use crate::ui::theme::{ASCII, UNICODE};
 
     fn run() -> RunRecord {

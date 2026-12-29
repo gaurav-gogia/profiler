@@ -41,6 +41,16 @@ impl Lab {
     }
 }
 
+/// Two configurations with six runs each, one of them faulty, and a warmup.
+pub fn two_configurations() -> Lab {
+    let lab = Lab::new();
+    std::fs::write(lab.path("in.bin"), vec![7u8; 5000]).unwrap();
+    lab.run(&["-q", "-n", "6", "--warmup", "1", "-l", "short", "--input", "in.bin"], &["sleep", "20"]);
+    lab.run(&["-q", "-n", "6", "-l", "long"], &["sleep", "120"]);
+    lab.call(&["mark", "faulty", "3", "--reason", "busy"]);
+    lab
+}
+
 pub fn error(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }

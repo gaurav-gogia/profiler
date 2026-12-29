@@ -63,10 +63,12 @@ fn a_whole_experiment() {
     assert_eq!(runs[0]["group"], runs[3]["group"]);
     assert_ne!(runs[0]["group"], runs[1]["group"]);
 
-    // The command from the last line works as it is.
-    let command = text.lines().find_map(|l| l.split_once("for a workbook: highwater ")).unwrap().1;
-    lab.call(&command.split(' ').collect::<Vec<_>>());
-    assert!(lab.path("results.xlsx").exists());
+    // The commands from the last lines work as they are.
+    for (what, file) in [("workbook", "results.xlsx"), ("report", "report.html")] {
+        let command = text.lines().find_map(|l| l.split_once(&format!("for a {what}: highwater "))).unwrap().1;
+        lab.call(&command.split(' ').collect::<Vec<_>>());
+        assert!(lab.path(file).exists());
+    }
 
     let shown = lab.call(&["show", "last"]);
     assert!(shown.contains("experiment x (#1), position 14, round 7") && shown.contains("ms=60"), "{shown}");

@@ -171,7 +171,7 @@ pub fn list(w: &mut impl Write, runs: &[RunRecord], width: usize) -> io::Result<
 }
 
 /// The cells after the medians: change, interval, effect size, p-value and verdict.
-fn change_cells(c: &Comparison) -> [String; 5] {
+pub fn change_cells(c: &Comparison) -> [String; 5] {
     let e = &c.evidence;
     [
         e.change.map_or("-".into(), |v| format!("{v:+.1} %")),
@@ -301,7 +301,7 @@ pub fn comparison(w: &mut impl Write, d: &Dataset, extra: &[String], layout: Lay
 }
 
 /// How to read a comparison.
-fn explanations(d: &Dataset) -> Vec<String> {
+pub fn explanations(d: &Dataset) -> Vec<String> {
     let mut out = Vec::new();
     // One value per metric is enough: the largest, so that nothing is promised too much.
     let mut detectable: Vec<(&Def, f64)> = Vec::new();

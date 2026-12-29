@@ -1,5 +1,6 @@
 //! `highwater`: an accurate process-tree resource profiler.
 pub mod boot;
+pub mod chart;
 pub mod cli;
 pub mod engine;
 pub mod experiment;
@@ -7,6 +8,7 @@ pub mod export;
 pub mod group;
 pub mod host;
 pub mod import;
+pub mod markup;
 pub mod metrics;
 pub mod platform;
 pub mod record;

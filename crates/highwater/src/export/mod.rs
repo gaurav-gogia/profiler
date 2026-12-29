@@ -1,4 +1,5 @@
-//! Machine-readable output.
+//! Files for other programs and people.
+pub mod html;
 pub mod json;
 pub mod table;
 pub mod xlsx;

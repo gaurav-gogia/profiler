@@ -84,9 +84,10 @@ $ highwater bench zstd.toml
  a verdict needs a change of at least 1 % that both the interval and a rank test support
 
  note: for a workbook: highwater export --experiment 1 --by factor:level --baseline=19 --metric time.wall --metric size.output_growth -f xlsx -o results.xlsx
+ note: for a report: highwater report --experiment 1 --by factor:level --baseline=19 --metric time.wall --metric size.output_growth -o report.html
 ```
 
-The last line is a command that writes the workbook. Add `--samples` to it for charts over time.
+The last lines are commands that write a workbook and a report. Add `--samples` to the first one for charts over time. The report always has them.
 
 ## The file
 
@@ -150,7 +151,7 @@ With rounds, `highwater` compares the two runs of the same round. If the whole m
 
 This needs enough rounds: 6 for a single test, 7 for up to 3 tests, 8 for up to 6 and 9 for up to 12. The number of tests is the number of metrics times the number of configurations without the baseline. With fewer rounds, or if a round is incomplete, the groups are compared as a whole, and a warning says so.
 
-**The same runs can therefore give two slightly different results.** `compare` and `export` test all main metrics unless you name some with `--metric`, and may have too few rounds for that. The command that `bench` prints at the end already names your `primary` metrics.
+**The same runs can therefore give two slightly different results.** `compare`, `report` and `export` test all main metrics unless you name some with `--metric`, and may have too few rounds for that. The commands that `bench` prints at the end already name your `primary` metrics.
 
 ## Reboots
 
@@ -196,6 +197,7 @@ Experiments work with all other commands. Select one by its name or number, and 
 highwater list --by factor:level --experiment zstd-levels
 highwater show --experiment zstd-levels --factor level=9
 highwater compare --experiment zstd-levels --by factor:level --baseline 19
+highwater report --experiment zstd-levels --by factor:level --baseline 19 -o zstd.html
 highwater export --experiment zstd-levels --by factor:level --baseline 19 --samples -f xlsx -o zstd.xlsx
 ```
 
@@ -240,6 +242,7 @@ stderr = "null"
 highwater bench dues.toml --dry-run    # check the commands
 # reboot
 highwater bench dues.toml
+highwater report --experiment dues-compression --by factor:level --baseline best -o dues.html
 highwater export --experiment dues-compression --by factor:level --baseline best --samples -f xlsx -o dues.xlsx
 ```
 
@@ -249,4 +252,4 @@ On Windows there is no `rm`. Use this instead:
 prepare = ["cmd", "/C", "if exist work\\db rmdir /S /Q work\\db"]
 ```
 
-The workbook answers how the presets differ in time, CPU, memory and database size, and whether each difference is real. The sheet `Sizes` has the size of the evidence and of the database for every run.
+Both files answer how the presets differ in time, CPU, memory and database size, and whether each difference is real. The report is for reading and sharing, the workbook for further calculations. Its sheet `Sizes` has the size of the evidence and of the database for every run.
