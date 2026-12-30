@@ -262,3 +262,24 @@ fn methods_sheet(ws: &mut Worksheet, data: &Dataset) -> Result<(), XlsxError> {
     ws.set_column_width(1, TEXT_WIDTH)?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::metrics::Metric;
+    use crate::report::tests::{dataset, runs};
+
+    /// Only some systems measure this metric. The others store why it is missing.
+    #[test]
+    fn a_metric_without_any_value_is_no_error() {
+        let mut runs = runs();
+        for r in &mut runs {
+            r.metrics.push(Metric::missing(m::MEM_CGROUP_PEAK, "not measured on this system"));
+        }
+        let mut data = dataset(&runs);
+        assert_eq!(data.primary, [m::TIME_WALL], "nothing to draw");
+        workbook(&runs, &data, Some(100)).unwrap();
+        data.primary = vec![m::TIME_WALL, m::MEM_CGROUP_PEAK]; // named by the user
+        workbook(&runs, &data, Some(100)).unwrap();
+    }
+}

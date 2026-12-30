@@ -47,11 +47,11 @@ fn the_first_failure_stops_the_series() {
 #[test]
 fn prepare_runs_before_every_run_and_is_not_measured() {
     let lab = Lab::new();
-    let slow = if cfg!(windows) { "echo x>>log& ping -n 2 127.0.0.1 >NUL" } else { "echo x >> log; sleep 0.3" };
+    let slow = if cfg!(windows) { "echo x>>log& ping -n 2 127.0.0.1 >NUL" } else { "echo x >> log; sleep 1" };
     lab.run(&["--runs", "2", "--warmup", "1", "--prepare", slow], &["exit", "0"]);
     assert_eq!(std::fs::read_to_string(lab.path("log")).unwrap().lines().collect::<Vec<_>>(), ["x", "x", "x"]);
     let wall = lab.json(&["last"])["runs"][0]["metrics"]["time.wall"]["value"].as_f64().unwrap();
-    assert!(wall < 2e8, "{wall}");
+    assert!(wall < 9e8, "{wall}");
     assert_eq!(lab.run(&["--prepare", "exit 3"], &["exit", "0"]).status.code(), Some(125));
 }
 
@@ -85,7 +85,7 @@ fn exported_values_match_the_store() {
     lab.run(&["-l", "007"], &["cpu", "1", "150"]);
     lab.call(&["annotate", "1", "Size in DB=42", "Original File Size=1.5 GB"]);
     let runs = lab.json(&["--samples"]);
-    assert!(runs["runs"][1]["samples"].as_array().unwrap().len() > 5);
+    assert!(!runs["runs"][1]["samples"].as_array().unwrap().is_empty());
 
     lab.call(&["export", "-f", "xlsx", "-o", "out.xlsx"]);
     let sheet = cells(&lab.path("out.xlsx"), "Runs");

@@ -383,10 +383,10 @@ impl Tree {
         }
     }
 
-    /// Stops recording. `exit_ns` is the end of the main process.
-    pub fn recorded(&mut self, exit_ns: u64) -> Option<ProcessList> {
+    /// Stops recording. `exit_ns` is the end of the main process, which runs `program`.
+    pub fn recorded(&mut self, exit_ns: u64, program: &str) -> Option<ProcessList> {
         let main = u32::try_from(self.root).ok();
-        self.recorder.take().map(|r| r.finish(main, exit_ns))
+        self.recorder.take().map(|r| r.finish(main, exit_ns, program))
     }
 
     /// CPU time of the whole tree as far as samples have seen it.

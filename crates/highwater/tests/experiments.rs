@@ -43,20 +43,20 @@ fn factors(runs: &[Value], name: &str) -> Vec<String> {
 fn a_whole_experiment() {
     let lab = Lab::new();
     let settings = "runs = 6\nwarmup = 1\nbaseline = { ms = 5 }\nprimary = ['time.wall']";
-    write(&lab, settings, "[matrix]\nms = [5, 60]", &workload("'sleep', '{ms}'"));
+    write(&lab, settings, "[matrix]\nms = [5, 400]", &workload("'sleep', '{ms}'"));
 
     let plan = lab.call(&["bench", "bench.toml", "--dry-run"]);
     assert!(plan.contains("14 runs in total") && plan.contains("nothing was run"), "{plan}");
     assert!(!lab.path("highwater.db").exists());
 
     let out = bench(&lab, &[]);
-    expect(&out, 0, "14/14  run 6/6  ms=60");
+    expect(&out, 0, "14/14  run 6/6  ms=400");
     let text = error(&out);
-    for part in ["ms=5 (6 runs) compared with ms=60 (6 runs)", "compared round by round", "higher"] {
+    for part in ["ms=5 (6 runs) compared with ms=400 (6 runs)", "compared round by round", "higher"] {
         assert!(text.contains(part), "{part}\n{text}");
     }
     let runs = runs(&lab);
-    assert_eq!(factors(&runs[..6], "ms"), ["5", "60", "60", "5", "5", "60"]);
+    assert_eq!(factors(&runs[..6], "ms"), ["5", "400", "400", "5", "5", "400"]);
     assert_eq!(runs.iter().filter(|r| r["warmup"] == true).count(), 2);
     let place = &runs[5]["experiment"];
     assert_eq!((&place["name"], &place["position"], &place["block"]), (&"x".into(), &6.into(), &3.into()));
@@ -71,8 +71,8 @@ fn a_whole_experiment() {
     }
 
     let shown = lab.call(&["show", "last"]);
-    assert!(shown.contains("experiment x (#1), position 14, round 7") && shown.contains("ms=60"), "{shown}");
-    assert!(lab.call(&["list"]).contains("ms=60"));
+    assert!(shown.contains("experiment x (#1), position 14, round 7") && shown.contains("ms=400"), "{shown}");
+    assert!(lab.call(&["list"]).contains("ms=400"));
     expect(&bench(&lab, &["--resume"]), 2, "is complete");
 }
 

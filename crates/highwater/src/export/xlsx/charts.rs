@@ -105,6 +105,7 @@ fn medians(page: &mut Page, data: &Dataset, def: &Def, names: &[String]) -> Resu
         rows += 1;
     }
     if rows == 0 {
+        page.row = first;
         return page.note("no run has a value");
     }
     if rows > MOST_COLUMNS {
@@ -160,6 +161,10 @@ fn trade_off(page: &mut Page, data: &Dataset, x: &Def, y: &Def, names: &[String]
             .set_values((NAME, row, 2, row, 2))
             .set_marker(&marker);
         rows += 1;
+    }
+    if rows == 0 {
+        page.row = first;
+        return page.note("no group has a value for both metrics");
     }
     axes(&mut chart, &labels[0], &labels[1]);
     chart.legend().set_position(ChartLegendPosition::Bottom);

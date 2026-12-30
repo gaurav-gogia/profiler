@@ -30,11 +30,11 @@ jobs:
         run: sudo loginctl enable-linger "$(id -un)"
       - run: cargo build --workspace --locked
       - run: ./target/debug/highwater doctor
-      - run: cargo test --workspace --locked --lib --test behavior --test results --test exports --test reports --test delete --test processes
+      - run: cargo test --workspace --locked --no-fail-fast --lib --test behavior --test results --test exports --test reports --test delete --test processes
       # The same on every system, so once is enough.
-      - run: cargo test --workspace --locked --test stats --test scale
+      - run: cargo test --workspace --locked --no-fail-fast --test stats --test scale
       # One at a time: these compare CPU time, peaks and running times with known usage.
-      - run: cargo test --workspace --locked --test accuracy --test experiments -- --test-threads=1
+      - run: cargo test --workspace --locked --no-fail-fast --test accuracy --test experiments -- --test-threads=1
 
   windows:
     runs-on: windows-latest
@@ -43,8 +43,8 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo build --workspace --locked
       - run: .\target\debug\highwater.exe doctor
-      - run: cargo test --workspace --locked --lib --test results --test exports --test reports --test delete --test processes
-      - run: cargo test --workspace --locked --test windows --test experiments -- --test-threads=1
+      - run: cargo test --workspace --locked --no-fail-fast --lib --test results --test exports --test reports --test delete --test processes
+      - run: cargo test --workspace --locked --no-fail-fast --test windows --test experiments -- --test-threads=1
 
   macos:
     strategy:
@@ -58,8 +58,8 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo build --workspace --locked
       - run: ./target/debug/highwater doctor
-      - run: cargo test --workspace --locked --lib --test results --test exports --test reports --test delete --test processes
-      - run: cargo test --workspace --locked --test macos --test experiments -- --test-threads=1
+      - run: cargo test --workspace --locked --no-fail-fast --lib --test results --test exports --test reports --test delete --test processes
+      - run: cargo test --workspace --locked --no-fail-fast --test macos --test experiments -- --test-threads=1
 
   minimum-rust-version:
     strategy:

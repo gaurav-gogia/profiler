@@ -253,13 +253,13 @@ pub fn build(request: Request) -> Dataset {
         })
         .collect();
 
+    let measured = |def: &&Def| groups.iter().any(|g| g.metric(def).is_some_and(|x| x.summary.is_some()));
+    let usual_charts = || USUAL_CHARTS.into_iter().filter(measured).collect::<Vec<_>>();
     // Looking for oddities in every metric would find some by chance alone.
     let (tested, watched, primary) = match tested {
         Tested::Named(defs) => (defs.clone(), defs.clone(), defs),
-        Tested::All => (used.clone(), vec![m::TIME_WALL], USUAL_CHARTS.to_vec()),
-        Tested::Headline => {
-            (used.iter().copied().filter(|d| d.headline).collect(), vec![m::TIME_WALL], USUAL_CHARTS.to_vec())
-        }
+        Tested::All => (used.clone(), vec![m::TIME_WALL], usual_charts()),
+        Tested::Headline => (used.iter().copied().filter(|d| d.headline).collect(), vec![m::TIME_WALL], usual_charts()),
     };
     let primary = primary.into_iter().filter(|d| used.contains(d)).collect();
     let mut pairs: Vec<(&'static Def, usize, usize)> = Vec::new();

@@ -69,10 +69,14 @@ impl Recorder {
         }
     }
 
-    pub fn finish(self, main: Option<u32>, exit_ns: u64) -> ProcessList {
+    pub fn finish(self, main: Option<u32>, exit_ns: u64, program: &str) -> ProcessList {
         let mut list = self.list;
         if let Some(p) = list.iter_mut().find(|p| Some(p.pid) == main) {
             p.last_ns = exit_ns;
+            // The system has no name for a program that ended before the first look at it.
+            if p.name.is_empty() {
+                p.name = program.rsplit('/').next().unwrap_or(program).to_string();
+            }
         }
         ProcessList::new(Quality::Sampled, list, self.unlisted, main)
     }

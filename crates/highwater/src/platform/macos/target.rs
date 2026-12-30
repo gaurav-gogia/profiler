@@ -284,7 +284,7 @@ impl Target for MacTarget {
     }
 
     fn processes(&mut self, _sampled: Option<ProcessList>, exit_ns: u64) -> Option<ProcessList> {
-        lock(&self.tree).recorded(exit_ns)
+        lock(&self.tree).recorded(exit_ns, &self.program)
     }
 }
 

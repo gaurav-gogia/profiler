@@ -71,8 +71,8 @@ fn every_json_document_follows_the_schema() {
 #[test]
 fn several_candidates_are_compared_in_one_command() {
     let lab = two_configurations();
-    lab.run(&["-q", "-n", "6", "-l", "same"], &["sleep", "20"]);
-    // On a busy machine, equal runs of 20 ms were seen to differ by 39 %.
+    lab.run(&["-q", "-n", "6", "-l", "same"], &["exit", "0"]);
+    lab.set_wall_times("SELECT id FROM runs WHERE label = 'same'", 20.0);
     let options = ["--metric", "time.wall", "--min-effect", "90"];
     let text = lab.call(&[&["compare", "short", "long", "same"][..], &options].concat());
     assert!(text.contains("short (5 runs) is the baseline for long (6 runs), same (6 runs)"), "{text}");
@@ -102,7 +102,8 @@ fn several_candidates_are_compared_in_one_command() {
 #[test]
 fn a_ci_job_can_tell_worse_from_unclear() {
     let lab = two_configurations();
-    lab.run(&["-q", "-n", "2", "-l", "few"], &["sleep", "20"]);
+    lab.run(&["-q", "-n", "2", "-l", "few"], &["exit", "0"]);
+    lab.set_wall_times("SELECT id FROM runs WHERE label = 'few'", 20.0);
     let validator = jsonschema::validator_for(&strict_schema(&lab)).unwrap();
     let check = |args: &[&str]| {
         let out = lab.try_call(&[&["compare"], args].concat());
@@ -256,6 +257,9 @@ fn experiments_say_the_same_in_every_format() {
     );
     std::fs::write(lab.path("waits.toml"), file).unwrap();
     lab.call(&["bench", "waits.toml", "-q"]);
+    for (value, ms) in [("5", 5.0), ("60", 60.0)] {
+        lab.set_wall_times(&format!("SELECT run_id FROM factors WHERE name = 'ms' AND value = '{value}'"), ms);
+    }
     lab.run(&["-l", "alone"], &["exit", "0"]);
     let options = ["--experiment", "waits", "--by", "factor:ms", "--baseline", "5", "--metric", "time.wall"];
     let json = lab.json(&options);
@@ -342,7 +346,9 @@ fn csv_tables_hold_every_observation() {
     let (header, rows) = csv_rows(&lab, &["--table", "sizes"]);
     assert_eq!(rows.len(), 14);
     assert_eq!(rows[0][at(&header, "logical_bytes")], "5000");
-    let (header, rows) = csv_rows(&lab, &["--table", "comparisons", "--by", "label", "--baseline", "short"]);
+    // Alone, because the correction depends on how many metrics a system can measure.
+    let compared = ["--table", "comparisons", "--by", "label", "--baseline", "short", "--metric", "time.wall"];
+    let (header, rows) = csv_rows(&lab, &compared);
     assert!(rows.iter().any(|r| r[at(&header, "metric")] == "time.wall" && r[at(&header, "verdict")] == "higher"));
 }
 

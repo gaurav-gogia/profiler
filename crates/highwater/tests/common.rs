@@ -36,6 +36,17 @@ impl Lab {
         self.try_call(&[&["run"], options, &["--", program.to_str().unwrap()], workload].concat())
     }
 
+    /// Replaces the measured wall times of the runs that the SQL query `runs` selects by times close
+    /// to `ms`. On a busy machine real times vary too much to test what the statistics say.
+    pub fn set_wall_times(&self, runs: &str, ms: f64) {
+        let db = rusqlite::Connection::open(self.path("highwater.db")).unwrap();
+        let sql = format!(
+            "UPDATE metrics SET value = ?1 * (1 + run_id * run_id % 17 * 0.003)
+             WHERE metric_id = 'time.wall' AND run_id IN ({runs})"
+        );
+        assert!(db.execute(&sql, [ms * 1e6]).unwrap() > 0, "{runs}");
+    }
+
     pub fn json(&self, args: &[&str]) -> Value {
         serde_json::from_str(&self.call(&[&["export", "-f", "json"], args].concat())).unwrap()
     }
@@ -47,6 +58,8 @@ pub fn two_configurations() -> Lab {
     std::fs::write(lab.path("in.bin"), vec![7u8; 5000]).unwrap();
     lab.run(&["-q", "-n", "6", "--warmup", "1", "-l", "short", "--input", "in.bin"], &["sleep", "20"]);
     lab.run(&["-q", "-n", "6", "-l", "long"], &["sleep", "120"]);
+    lab.set_wall_times("SELECT id FROM runs WHERE label = 'short'", 20.0);
+    lab.set_wall_times("SELECT id FROM runs WHERE label = 'long'", 120.0);
     lab.call(&["mark", "faulty", "3", "--reason", "busy"]);
     lab
 }

@@ -89,7 +89,9 @@ fn sampled_children_belong_to_their_parent() {
         let r = common::finish(out);
         let found = list(&r.json);
         let children: Vec<_> = found.iter().filter(|p| p["name"] == "hw-workloads").collect();
-        assert_eq!((found[0]["name"].as_str(), children.len()), (Some("sh"), 3), "{backend:?}: {found:?}");
+        // On macOS `sh` starts another shell in its place.
+        assert!(["sh", "bash"].contains(&found[0]["name"].as_str().unwrap()), "{backend:?}: {found:?}");
+        assert_eq!(children.len(), 3, "{backend:?}: {found:?}");
         assert!(children.iter().all(|p| p["parent"] == 0), "{found:?}");
         let (attributed, total) = (sum(&r.json, "cpu_ns"), r.value("cpu.total"));
         assert!((0.7 * total..=1.01 * total).contains(&attributed), "{backend:?}: {attributed} of {total}");
